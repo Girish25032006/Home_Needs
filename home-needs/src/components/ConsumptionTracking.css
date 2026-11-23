@@ -718,3 +718,166 @@
     font-size: 14px;
   }
 }
+
+
+/* HomyCare custom dropdowns and calendar */
+.consumption-tracking .consumption-custom-select,
+.consumption-tracking .consumption-calendar-wrap { position: relative; width: 100%; min-width: 0; }
+.consumption-tracking .consumption-custom-select > input,
+.consumption-tracking .consumption-select-trigger,
+.consumption-tracking .consumption-date-trigger {
+  width: 100%; min-height: 46px; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 11px 14px; border: 1px solid #cfe3d5; border-radius: 11px;
+  background: #fff; color: #174b32; font: inherit; text-align: left; cursor: pointer; outline: none;
+}
+.consumption-tracking .consumption-custom-select > input:focus,
+.consumption-tracking .consumption-select-trigger:focus,
+.consumption-tracking .consumption-date-trigger:focus { border-color: #168d4b; box-shadow: 0 0 0 3px rgba(22,141,75,.12); }
+.consumption-tracking .consumption-select-chevron,
+.consumption-tracking .consumption-calendar-icon { color: #168d4b; font-size: 19px; }
+.consumption-tracking .consumption-custom-options {
+  position: absolute; z-index: 10020; top: calc(100% + 7px); left: 0; right: 0;
+  max-height: 230px; overflow-y: auto; padding: 6px; background: #fff;
+  border: 1px solid #d9eadc; border-radius: 12px; box-shadow: 0 12px 30px rgba(20,75,49,.16);
+}
+.consumption-tracking .consumption-custom-option {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 11px; border: 0; border-radius: 8px; background: transparent;
+  color: #174b32; font: inherit; text-align: left; cursor: pointer;
+}
+.consumption-tracking .consumption-custom-option:hover { background: #edf8ef; }
+.consumption-tracking .consumption-custom-option small { color: #789184; font-size: 11px; white-space: nowrap; }
+.consumption-tracking .consumption-option-check { color: #168d4b; font-weight: 800; }
+.consumption-tracking .consumption-no-options { padding: 13px; color: #789184; font-size: 13px; text-align: center; }
+.consumption-tracking .consumption-calendar-icon { font-size: 19px; }
+.consumption-tracking .consumption-calendar-popover {
+  position: absolute; z-index: 10030; top: calc(100% + 7px); left: 0; width: min(100%, 330px);
+  padding: 14px; border: 1px solid #d9eadc; border-radius: 15px; background: #fff;
+  box-shadow: 0 14px 34px rgba(20,75,49,.18);
+}
+.consumption-tracking .consumption-calendar-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; color: #07583e; }
+.consumption-tracking .consumption-calendar-heading button {
+  width: 32px; height: 32px; border: 0; border-radius: 8px; background: #edf8ef;
+  color: #17633a; font-size: 22px; cursor: pointer;
+}
+.consumption-tracking .consumption-calendar-heading button:disabled { opacity: .35; cursor: not-allowed; }
+.consumption-tracking .consumption-calendar-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 4px; }
+.consumption-tracking .consumption-calendar-weekdays { margin-bottom: 5px; color: #789184; font-size: 11px; font-weight: 700; text-align: center; }
+.consumption-tracking .consumption-calendar-grid > button,
+.consumption-tracking .consumption-calendar-grid > span { min-width: 0; aspect-ratio: 1; display: grid; place-items: center; }
+.consumption-tracking .consumption-calendar-grid > button { border: 0; border-radius: 8px; background: transparent; color: #174b32; font: inherit; cursor: pointer; }
+.consumption-tracking .consumption-calendar-grid > button:hover,
+.consumption-tracking .consumption-calendar-grid > button.today { background: #edf8ef; color: #08713e; font-weight: 800; }
+.consumption-tracking .consumption-calendar-grid > button.selected { background: #168d4b; color: #fff; }
+.consumption-tracking .consumption-calendar-grid > button:disabled { color: #c4cec7; cursor: not-allowed; background: transparent; }
+.consumption-tracking .consumption-calendar-today {
+  width: 100%; margin-top: 10px; padding: 9px; border: 0; border-radius: 9px;
+  background: #fff3e7; color: #a85b13; font-weight: 700; cursor: pointer;
+}
+.consumption-tracking .year-custom-select { width: 120px; }
+@media (max-width: 600px) {
+  .consumption-tracking .consumption-calendar-popover { width: min(100%,310px); }
+  .consumption-tracking .year-custom-select { width: 112px; }
+}
+
+
+/* HomyCare custom toast notifications for Consumption Tracking. */
+/* HomyCare custom toast notifications (replaces browser alert dialogs). */
+.consumption-toast {
+  position: fixed;
+  top: 22px;
+  right: 24px;
+  z-index: 10050;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: min(420px, calc(100vw - 32px));
+  min-height: 58px;
+  padding: 13px 14px;
+  border: 1px solid #d9e9dc;
+  border-left: 4px solid #16884d;
+  border-radius: 13px;
+  background: #fff;
+  color: #254d3d;
+  box-shadow: 0 12px 34px rgba(20, 65, 42, .18);
+  animation: homyConsumptionToastIn .22s ease-out;
+}
+
+.consumption-toast-indicator {
+  flex: 0 0 9px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #16884d;
+}
+
+.consumption-toast-message {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.consumption-toast-close {
+  display: inline-flex;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: #f1f7f2;
+  color: #527363;
+  font-size: 21px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.consumption-toast-close:hover {
+  background: #e5f2e8;
+  color: #075238;
+}
+
+.consumption-toast-success { border-left-color: #16884d; }
+.consumption-toast-success .consumption-toast-indicator { background: #16884d; }
+
+.consumption-toast-warning {
+  border-left-color: #e49a2e;
+  background: #fffdf8;
+}
+.consumption-toast-warning .consumption-toast-indicator { background: #e49a2e; }
+
+.consumption-toast-error {
+  border-left-color: #d84b4b;
+  background: #fffafa;
+}
+.consumption-toast-error .consumption-toast-indicator { background: #d84b4b; }
+
+.consumption-toast-info { border-left-color: #4b8dba; }
+.consumption-toast-info .consumption-toast-indicator { background: #4b8dba; }
+
+@keyframes homyConsumptionToastIn {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 700px) {
+  .consumption-toast {
+    top: 12px;
+    right: 12px;
+    width: calc(100vw - 24px);
+    min-height: 54px;
+    padding: 11px 12px;
+  }
+
+  .consumption-toast-message { font-size: 12px; }
+}
+
+
+
+/* Portal-rendered toast stays above page and modal stacking contexts. */
+.consumption-toast { z-index: 20000 !important; }

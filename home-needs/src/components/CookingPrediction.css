@@ -1392,3 +1392,153 @@
     font-size: 16px;
   }
 }
+
+
+
+/* HomyCare custom dropdowns for prediction settings */
+.cooking-prediction-page .cp-dropdown {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.cooking-prediction-page .cp-dropdown-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 13px;
+  border: 1px solid #d8e4d8;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #ffffff 0%, #fffefa 100%);
+  color: var(--cp-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+}
+
+.cooking-prediction-page .cp-dropdown-trigger:hover,
+.cooking-prediction-page .cp-dropdown.is-open .cp-dropdown-trigger {
+  border-color: var(--cp-green);
+  box-shadow: 0 0 0 3px rgba(22, 134, 83, .09);
+}
+
+.cooking-prediction-page .cp-dropdown-trigger:focus-visible,
+.cooking-prediction-page .cp-dropdown-option:focus-visible {
+  outline: 3px solid rgba(22, 134, 83, .22);
+  outline-offset: 2px;
+}
+
+.cooking-prediction-page .cp-dropdown-chevron {
+  flex: 0 0 auto;
+  color: var(--cp-green);
+  font-size: 19px;
+  line-height: 1;
+  transition: transform .18s ease;
+}
+
+.cooking-prediction-page .cp-dropdown.is-open .cp-dropdown-chevron {
+  transform: rotate(180deg);
+}
+
+.cooking-prediction-page .cp-dropdown-menu {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% + 7px);
+  left: 0;
+  right: 0;
+  display: grid;
+  gap: 3px;
+  max-height: 250px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid #dce8da;
+  border-radius: 12px;
+  background: #fffefa;
+  box-shadow: 0 12px 28px rgba(28, 66, 42, .16);
+  animation: cp-dropdown-in .14s ease-out;
+}
+
+.cooking-prediction-page .cp-dropdown-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #405247;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+
+.cooking-prediction-page .cp-dropdown-option:hover {
+  background: #f0f8ee;
+  color: var(--cp-green-dark);
+}
+
+.cooking-prediction-page .cp-dropdown-option.is-selected {
+  background: #eaf6e9;
+  color: var(--cp-green-dark);
+  font-weight: 750;
+}
+
+.cooking-prediction-page .cp-dropdown-check {
+  color: var(--cp-green);
+  font-weight: 900;
+}
+
+@keyframes cp-dropdown-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 600px) {
+  .cooking-prediction-page .cp-dropdown-trigger {
+    min-height: 40px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
+  .cooking-prediction-page .cp-dropdown-option {
+    min-height: 40px;
+    font-size: 12px;
+  }
+}
+
+.cooking-prediction-page .cp-product-recipes ul li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+
+
+
+.cooking-prediction-page .cp-product-recipes ul li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-bottom: 6px;
+  background: #edf8ef;
+  border-radius: 8px;
+}
+
+.cooking-prediction-page .cp-product-recipes ul {
+  padding: 0;
+  list-style: none;
+}

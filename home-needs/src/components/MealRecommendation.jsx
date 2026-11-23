@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import './MealRecommendation.css'
 
@@ -80,6 +80,128 @@ function getMealTimeInfo(date = new Date()) {
   return { greeting, emoji, mealType }
 }
 
+
+function MealCustomDropdown({ id, value, onChange, options, className = '', style, ariaLabel, required = false }) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef(null)
+
+  useEffect(() => {
+    if (!open) return
+    const handlePointerDown = event => {
+      if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false)
+    }
+    const handleKeyDown = event => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [open])
+
+  const selected = options.find(option => option.value === value) || options[0]
+  return (
+    <div
+      ref={rootRef}
+      id={id}
+      className={`mr-custom-select ${className}`}
+      style={style}
+    >
+      <button
+        type="button"
+        className={`mr-custom-select-trigger${open ? ' is-open' : ''}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        aria-required={required}
+        onClick={() => setOpen(current => !current)}
+      >
+        <span>{selected?.label ?? value}</span>
+        <span className="mr-custom-select-chevron" aria-hidden="true">⌄</span>
+      </button>
+      {open && (
+        <div className="mr-custom-select-menu" role="listbox" aria-label={ariaLabel}>
+          {options.map(option => (
+            <button
+              type="button"
+              role="option"
+              aria-selected={option.value === value}
+              key={option.value}
+              className={`mr-custom-select-option${option.value === value ? ' selected' : ''}`}
+              onClick={() => {
+                onChange(option.value)
+                setOpen(false)
+              }}
+            >
+              <span>{option.label}</span>
+              {option.value === value && <span className="mr-custom-select-check" aria-hidden="true">✓</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const mealDropdownOptions = {
+  category: [
+    { value: 'Vegetarian', label: 'Vegetarian' },
+    { value: 'Non-Vegetarian', label: 'Non-Vegetarian' },
+    { value: 'Beverages', label: 'Beverages' }
+  ],
+  mealType: [
+    { value: 'Breakfast', label: 'Breakfast' },
+    { value: 'Lunch', label: 'Lunch' },
+    { value: 'Dinner', label: 'Dinner' },
+    { value: 'Snacks', label: 'Snacks' },
+    { value: 'Beverages', label: 'Beverages' }
+  ],
+  cookingTypeMeals: [
+    { value: 'Quick Meals', label: 'Quick Meals' },
+    { value: 'Healthy Meals', label: 'Healthy Meals' },
+    { value: 'Traditional Meals', label: 'Traditional Meals' }
+  ],
+  cookingTypeDrinks: [
+    { value: 'Quick Drink', label: 'Quick Drink' },
+    { value: 'Healthy Drink', label: 'Healthy Drink' },
+    { value: 'Traditional Drink', label: 'Traditional Drink' }
+  ],
+  difficulty: [
+    { value: 'Easy', label: 'Easy' },
+    { value: 'Medium', label: 'Medium' },
+    { value: 'Hard', label: 'Hard' }
+  ],
+  units: [
+    { value: 'Kg', label: 'Kg' },
+    { value: 'Gram', label: 'Gram' },
+    { value: 'Litre', label: 'Litre' },
+    { value: 'Packet', label: 'Packet' },
+    { value: 'Piece', label: 'Piece' },
+    { value: 'Bottle', label: 'Bottle' },
+    { value: 'Tablespoon', label: 'Tablespoon (15 ml)' },
+    { value: 'Teaspoon', label: 'Teaspoon (5 ml)' },
+    { value: 'Cup', label: 'Cup (250 ml)' }
+  ],
+  foodFilter: [
+    { value: 'All Types', label: 'All Types' },
+    { value: 'Vegetarian', label: 'Vegetarian' },
+    { value: 'Non-Vegetarian', label: 'Non-Vegetarian' },
+    { value: 'Beverages', label: 'Beverages' }
+  ],
+  cookingFilter: [
+    { value: 'All Types', label: 'All Types' },
+    { value: 'Quick Meals', label: 'Quick Meals' },
+    { value: 'Healthy Meals', label: 'Healthy Meals' },
+    { value: 'Traditional Meals', label: 'Traditional Meals' },
+    { value: 'Quick Drink', label: 'Quick Drink' },
+    { value: 'Healthy Drink', label: 'Healthy Drink' },
+    { value: 'Traditional Drink', label: 'Traditional Drink' }
+  ]
+}
+
+
 function MealRecommendation({ expiringProduct = null }) {
 
   const [showCommunityRecipes, setShowCommunityRecipes] = useState(false)
@@ -110,6 +232,14 @@ function MealRecommendation({ expiringProduct = null }) {
   const [cookingPredictions, setCookingPredictions] = useState([])
   const [cookingForecastDays, setCookingForecastDays] = useState(30)
   const [addingForecastToShoppingList, setAddingForecastToShoppingList] = useState({})
+  const [mealToast, setMealToast] = useState(null)
+  const mealToastTimerRef = useRef(null)
+
+  function showMealToast(message, type = 'success') {
+    setMealToast({ message, type, id: Date.now() })
+    if (mealToastTimerRef.current) clearTimeout(mealToastTimerRef.current)
+    mealToastTimerRef.current = setTimeout(() => setMealToast(null), 3500)
+  }
 
   // AI-estimated stock is displayed in Available Ingredients, matching Product Management.
   // Actual products.quantity remains available for recipe validation and server-side cooking.
@@ -1020,12 +1150,12 @@ function isIngredientSufficient(ingredient) {
       }
 
       if (failures.length > 0) {
-        window.alert(
-          `${addedCount} item(s) added to your shopping list.\n\n` +
-          `Could not add: ${failures.join('; ')}`
-        )
+        const message = addedCount > 0
+          ? `${addedCount} item(s) added. Could not add: ${failures.join('; ')}`
+          : `Could not add items: ${failures.join('; ')}`
+        showMealToast(message, 'warning')
       } else if (addedCount > 0) {
-        window.alert(`${addedCount} forecast shortage item(s) added to your shopping list.`)
+        showMealToast(`${addedCount} forecast shortage item(s) added to your shopping list.`, 'success')
       }
     } finally {
       setAddingForecastToShoppingList(previous => ({ ...previous, [mealKey]: false }))
@@ -1841,6 +1971,14 @@ function isIngredientSufficient(ingredient) {
 
     <div className={`meal-recommendation ${showCommunityRecipes ? "community-recipes-active" : ""}`}>
 
+      {mealToast && (
+        <div className={`meal-action-toast ${mealToast.type}`} role="status" aria-live="polite">
+          <span className="meal-action-toast-icon" aria-hidden="true">{mealToast.type === 'warning' ? '!' : '✓'}</span>
+          <span className="meal-action-toast-message">{mealToast.message}</span>
+          <button type="button" className="meal-action-toast-close" aria-label="Dismiss notification" onClick={() => setMealToast(null)}>×</button>
+        </div>
+      )}
+
       <div className="page-title meal-welcome-banner">
         {!showCommunityRecipes ? (
           <>
@@ -1911,15 +2049,22 @@ function isIngredientSufficient(ingredient) {
               <div className="cooking-history-panel">
                 <div className="cooking-history-controls">
                   <label htmlFor="cooking-history-filter">Recipe type</label>
-                  <select
+                  <MealCustomDropdown
                     id="cooking-history-filter"
+                    className="history-filter-dropdown"
                     value={cookingHistoryFilter}
-                    onChange={async event => {
-                      setCookingHistoryFilter(event.target.value)
+                    ariaLabel="Recipe type"
+                    options={[
+                      { value: 'all', label: 'All recipes' },
+                      { value: 'custom', label: 'My recipes' },
+                      { value: 'global', label: 'Global recipes' }
+                    ]}
+                    onChange={async selectedValue => {
+                      setCookingHistoryFilter(selectedValue)
                       setCookingHistoryOffset(0)
                       setCookingHistory([])
                       // Fetch using the newly selected filter without waiting for state.
-                      const selectedFilter = event.target.value
+                      const selectedFilter = selectedValue
                       setCookingHistoryLoading(true)
                       setCookingHistoryError('')
                       try {
@@ -1939,11 +2084,7 @@ function isIngredientSufficient(ingredient) {
                         setCookingHistoryLoading(false)
                       }
                     }}
-                  >
-                    <option value="all">All Recipes</option>
-                    <option value="custom">My Recipes</option>
-                    <option value="global">Community Recipes</option>
-                  </select>
+                  />
                   <button type="button" className="cooking-history-refresh" onClick={() => fetchCookingHistory()} disabled={cookingHistoryLoading}>
                     ↻ Refresh
                   </button>
@@ -2409,35 +2550,26 @@ function isIngredientSufficient(ingredient) {
 
                   <label>Food Category</label>
 
-                  <select
-
+                  <MealCustomDropdown
                     value={category}
-
-                    onChange={event => setCategory(event.target.value)}
-
+                    onChange={setCategory}
+                    options={mealDropdownOptions.category}
                     required
-
-                  >
-
-                    <option value="Vegetarian">Vegetarian</option>
-
-                    <option value="Non-Vegetarian">Non-Vegetarian</option>
-
-                    <option value="Beverages">Beverages</option>
-
-                  </select>
+                  />
 
                 </div>
 
                 <div className="form-field">
                   <label>Meal Type</label>
-                  <select value={mealType} onChange={event => { const nextType = event.target.value; setMealType(nextType); setCookingType(nextType === 'Beverages' ? 'Quick Drink' : 'Quick Meals') }} required>
-                    <option value="Breakfast">Breakfast</option>
-                    <option value="Lunch">Lunch</option>
-                    <option value="Dinner">Dinner</option>
-                    <option value="Snacks">Snacks</option>
-                    <option value="Beverages">Beverages</option>
-                  </select>
+                  <MealCustomDropdown
+                    value={mealType}
+                    onChange={nextType => {
+                      setMealType(nextType)
+                      setCookingType(nextType === 'Beverages' ? 'Quick Drink' : 'Quick Meals')
+                    }}
+                    options={mealDropdownOptions.mealType}
+                    required
+                  />
                 </div>
 
                 <div className="form-field">
@@ -2459,31 +2591,12 @@ function isIngredientSufficient(ingredient) {
 
                   <label>Cooking Type</label>
 
-                  <select
-
+                  <MealCustomDropdown
                     value={cookingType}
-
-                    onChange={event => setCookingType(event.target.value)}
-
+                    onChange={setCookingType}
+                    options={mealType === 'Beverages' ? mealDropdownOptions.cookingTypeDrinks : mealDropdownOptions.cookingTypeMeals}
                     required
-
-                  >
-
-                    {mealType === 'Beverages' ? (
-                      <>
-                        <option value="Quick Drink">Quick Drink</option>
-                        <option value="Healthy Drink">Healthy Drink</option>
-                        <option value="Traditional Drink">Traditional Drink</option>
-                      </>
-                    ) : (
-                      <>
-                        <option value="Quick Meals">Quick Meals</option>
-                        <option value="Healthy Meals">Healthy Meals</option>
-                        <option value="Traditional Meals">Traditional Meals</option>
-                      </>
-                    )}
-
-                  </select>
+                  />
 
                 </div>
 
@@ -2513,21 +2626,11 @@ function isIngredientSufficient(ingredient) {
 
                   <label>Difficulty</label>
 
-                  <select
-
+                  <MealCustomDropdown
                     value={difficulty}
-
-                    onChange={event => setDifficulty(event.target.value)}
-
-                  >
-
-                    <option value="Easy">Easy</option>
-
-                    <option value="Medium">Medium</option>
-
-                    <option value="Hard">Hard</option>
-
-                  </select>
+                    onChange={setDifficulty}
+                    options={mealDropdownOptions.difficulty}
+                  />
 
                 </div>
 
@@ -2621,39 +2724,12 @@ function isIngredientSufficient(ingredient) {
 
                       <label>Unit</label>
 
-                      <select
-
+                      <MealCustomDropdown
                         value={ingredient.unit}
-
-                        onChange={event =>
-
-                          updateIngredient(index, 'unit', event.target.value)
-
-                        }
-
+                        onChange={selectedUnit => updateIngredient(index, 'unit', selectedUnit)}
+                        options={mealDropdownOptions.units}
                         required
-
-                      >
-
-                        <option value="Kg">Kg</option>
-
-                        <option value="Gram">Gram</option>
-
-                        <option value="Litre">Litre</option>
-
-                        <option value="Packet">Packet</option>
-
-                        <option value="Piece">Piece</option>
-
-                        <option value="Bottle">Bottle</option>
-
-                        <option value="Tablespoon">Tablespoon (15 ml)</option>
-
-                        <option value="Teaspoon">Teaspoon (5 ml)</option>
-
-                        <option value="Cup">Cup (250 ml)</option>
-
-                      </select>
+                      />
 
                     </div>
 
@@ -2850,17 +2926,13 @@ function isIngredientSufficient(ingredient) {
 
             </label>
 
-            <select value={foodFilter} onChange={event => setFoodFilter(event.target.value)} style={inputStyle}>
-
-              <option value="All Types">All Types</option>
-
-              <option value="Vegetarian">Vegetarian</option>
-
-              <option value="Non-Vegetarian">Non-Vegetarian</option>
-
-              <option value="Beverages">Beverages</option>
-
-            </select>
+            <MealCustomDropdown
+              value={foodFilter}
+              onChange={setFoodFilter}
+              options={mealDropdownOptions.foodFilter}
+              style={inputStyle}
+              ariaLabel="Filter by Food Category"
+            />
 
           </div>
 
@@ -2872,20 +2944,13 @@ function isIngredientSufficient(ingredient) {
 
             </label>
 
-            <select value={cookingFilter} onChange={event => setCookingFilter(event.target.value)} style={inputStyle}>
-
-              <option value="All Types">All Types</option>
-
-              <option value="Quick Meals">Quick Meals</option>
-
-              <option value="Healthy Meals">Healthy Meals</option>
-
-              <option value="Traditional Meals">Traditional Meals</option>
-              <option value="Quick Drink">Quick Drink</option>
-              <option value="Healthy Drink">Healthy Drink</option>
-              <option value="Traditional Drink">Traditional Drink</option>
-
-            </select>
+            <MealCustomDropdown
+              value={cookingFilter}
+              onChange={setCookingFilter}
+              options={mealDropdownOptions.cookingFilter}
+              style={inputStyle}
+              ariaLabel="Filter by Cooking Type"
+            />
 
           </div>
 

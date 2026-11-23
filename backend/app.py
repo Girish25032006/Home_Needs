@@ -598,12 +598,11 @@ def update_product(product_id):
         ))
 
         if cursor.rowcount == 0:
-            connection.rollback()
+            connection.commit()
 
             return {
-                "message": "No changes were made to the product"
-            }, 400
-
+                "message": "No changes detected. Product is already up to date."
+            }, 200
         # -------------------------------------------------
         # COMMIT
         # -------------------------------------------------
@@ -1496,6 +1495,72 @@ def archive_expiry_product(product_id):
         connection.rollback()
         print("Archive product error:", error)
         return {"message": "Failed to archive product"}, 500
+    finally:
+        cursor.close()
+        connection.close()
+
+
+@app.route('/expiry/archived', methods=['GET'])
+def get_archived_expiry_products():
+    user_id = session.get('user_id')
+    if not user_id:
+        return {"message": "Unauthorized"}, 401
+
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute("""
+            SELECT *
+            FROM products
+            WHERE user_id = %s
+              AND COALESCE(is_archived, 0) = 1
+            ORDER BY archived_at DESC, id DESC
+        """, (user_id,))
+        products = cursor.fetchall() or []
+        return products, 200
+    except Exception as error:
+        print("Get archived products error:", error)
+        return {"message": "Failed to fetch archived products"}, 500
+    finally:
+        cursor.close()
+        connection.close()
+
+
+@app.route('/expiry/restore/<int:product_id>', methods=['POST'])
+def restore_expiry_product(product_id):
+    user_id = session.get('user_id')
+    if not user_id:
+        return {"message": "Unauthorized"}, 401
+
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        connection.start_transaction()
+        cursor.execute("""
+            SELECT id
+            FROM products
+            WHERE id = %s
+              AND user_id = %s
+              AND COALESCE(is_archived, 0) = 1
+            FOR UPDATE
+        """, (product_id, user_id))
+        product = cursor.fetchone()
+        if not product:
+            connection.rollback()
+            return {"message": "Archived product not found"}, 404
+
+        # Restore the existing row; do not create a new product or alter its history.
+        cursor.execute("""
+            UPDATE products
+            SET is_archived = 0, archived_at = NULL
+            WHERE id = %s AND user_id = %s
+        """, (product_id, user_id))
+        connection.commit()
+        return {"message": "Product restored successfully"}, 200
+    except Exception as error:
+        connection.rollback()
+        print("Restore product error:", error)
+        return {"message": "Failed to restore product"}, 500
     finally:
         cursor.close()
         connection.close()
@@ -4824,6 +4889,7 @@ def _ensure_user_reminder_settings(cursor, user_id):
         SELECT *
         FROM reminder_settings
         WHERE user_id = %s
+        ORDER BY id DESC
         LIMIT 1
     """, (user_id,))
     settings = cursor.fetchone()
@@ -4870,9 +4936,19 @@ def _generate_notifications_for_user(cursor, user_id):
             COALESCE(prs.expiry_notifications_enabled, rs.expiry_notifications_enabled)
                 AS expiry_enabled,
             COALESCE(prs.low_stock_notifications_enabled, rs.low_stock_notifications_enabled)
-                AS low_stock_enabled
+                AS low_stock_enabled,
+            COALESCE(prs.ai_notifications_enabled, rs.ai_notifications_enabled)
+                AS ai_enabled
         FROM products p
-        JOIN reminder_settings rs ON rs.user_id = p.user_id
+        JOIN (
+            SELECT user_id, MAX(id) AS latest_id
+            FROM reminder_settings
+            GROUP BY user_id
+        ) latest_rs
+            ON latest_rs.user_id = p.user_id
+
+        JOIN reminder_settings rs
+            ON rs.id = latest_rs.latest_id
         LEFT JOIN product_reminder_settings prs
             ON prs.product_id = p.id AND prs.user_id = p.user_id
         WHERE p.user_id = %s
@@ -4981,9 +5057,12 @@ def _generate_notifications_for_user(cursor, user_id):
                 if low_stock_created:
                     created_count += 1
 
-    # 3. AI PREDICTION - reuse the existing per-user prediction function.
+    # 3. AI PREDICTION - both household-wide and product-level settings apply.
     if settings.get("ai_notifications_enabled"):
         for product in products:
+            if not product.get("ai_enabled"):
+                continue
+
             try:
                 available_quantity = float(product.get("quantity") or 0)
             except (TypeError, ValueError):
@@ -5475,61 +5554,23 @@ def update_reminder_settings():
 
 @app.route('/product-reminder-settings', methods=['GET'])
 def get_product_reminder_settings():
-
     user_id = session.get('user_id')
 
     if not user_id:
         return jsonify({
-            "message": "Unauthorized"
+            "message": "Authentication required"
         }), 401
 
-    connection = get_connection()
-    cursor = connection.cursor(dictionary=True)
+    connection = None
+    cursor = None
 
     try:
-        # Make sure this user has a general reminder row.
-        cursor.execute(
-            """
-            SELECT
-                id,
-                expiry_reminder_days,
-                low_stock_threshold,
-                expiry_notifications_enabled,
-                low_stock_notifications_enabled
-            FROM reminder_settings
-            WHERE user_id = %s
-            LIMIT 1
-            """,
-            (user_id,)
-        )
+        connection = get_connection()
+        cursor = connection.cursor(dictionary=True)
 
-        general_settings = cursor.fetchone()
-
-        if not general_settings:
-            cursor.execute(
-                """
-                INSERT INTO reminder_settings
-                    (
-                        expiry_reminder_days,
-                        low_stock_threshold,
-                        expiry_notifications_enabled,
-                        low_stock_notifications_enabled,
-                        reminder_time,
-                        created_at,
-                        updated_at,
-                        user_id
-                    )
-                VALUES
-                    (3, 1.00, TRUE, TRUE,
-                     '08:00:00', NOW(), NOW(), %s)
-                """,
-                (user_id,)
-            )
-
-            connection.commit()
-
-        cursor.execute(
-            """
+        # Load this user's products and their effective settings.
+        # Product-specific NULL values inherit the user's general settings.
+        cursor.execute("""
             SELECT
                 p.id AS product_id,
                 p.product_name,
@@ -5540,6 +5581,7 @@ def get_product_reminder_settings():
                 prs.low_stock_threshold,
                 prs.expiry_notifications_enabled,
                 prs.low_stock_notifications_enabled,
+                prs.ai_notifications_enabled,
 
                 COALESCE(
                     prs.expiry_reminder_days,
@@ -5559,56 +5601,63 @@ def get_product_reminder_settings():
                 COALESCE(
                     prs.low_stock_notifications_enabled,
                     rs.low_stock_notifications_enabled
-                ) AS effective_low_stock_notifications_enabled
+                ) AS effective_low_stock_notifications_enabled,
+
+                COALESCE(
+                    prs.ai_notifications_enabled,
+                    rs.ai_notifications_enabled
+                ) AS effective_ai_notifications_enabled
 
             FROM products p
 
-            JOIN reminder_settings rs
-                ON rs.user_id = %s
+            INNER JOIN (
+                SELECT user_id, MAX(id) AS latest_id
+                FROM reminder_settings
+                GROUP BY user_id
+            ) latest_rs
+                ON latest_rs.user_id = p.user_id
+
+            INNER JOIN reminder_settings rs
+                ON rs.id = latest_rs.latest_id
 
             LEFT JOIN product_reminder_settings prs
                 ON prs.product_id = p.id
-               AND prs.user_id = %s
+                AND prs.user_id = %s
 
             WHERE p.user_id = %s
 
             ORDER BY p.product_name
-            """,
-            (
-                user_id,
-                user_id,
-                user_id
-            )
-        )
+        """, (
+            user_id,
+            user_id
+        ))
 
-        return jsonify(cursor.fetchall()), 200
+        products = cursor.fetchall()
+        return jsonify(products), 200
 
     except Exception as error:
-        print(
-            "Get product reminder settings error:",
-            error
-        )
+        print("Get product reminder settings error:", error)
 
         return jsonify({
-            "message": (
-                "Failed to fetch product "
-                "reminder settings"
-            )
+            "message": "Failed to fetch product reminder settings",
+            "error": str(error)
         }), 500
 
     finally:
-        cursor.close()
-        connection.close()
+        if cursor:
+            cursor.close()
+
+        if connection:
+            connection.close()
 
 
 @app.route('/product-reminder-settings/<int:product_id>', methods=['PUT'])
 def update_product_reminder_settings(product_id):
-
     user_id = session.get('user_id')
 
     if not user_id:
         return jsonify({
-            "message": "Unauthorized"
+            "message": "Authentication required"
         }), 401
 
     data = request.get_json(silent=True) or {}
@@ -5639,6 +5688,15 @@ def update_product_reminder_settings(product_id):
 
         return number
 
+    def optional_bool(value, field):
+        if value is None:
+            return None
+
+        if isinstance(value, bool):
+            return value
+
+        raise ValueError(f"{field} must be true or false")
+
     try:
         expiry_days = optional_int(
             data.get('expiry_reminder_days'),
@@ -5650,153 +5708,167 @@ def update_product_reminder_settings(product_id):
             'Low-stock threshold'
         )
 
+        expiry_enabled = optional_bool(
+            data.get('expiry_notifications_enabled'),
+            'Expiry notifications'
+        )
+
+        low_stock_enabled = optional_bool(
+            data.get('low_stock_notifications_enabled'),
+            'Low-stock notifications'
+        )
+
+        ai_enabled = optional_bool(
+            data.get('ai_notifications_enabled'),
+            'AI notifications'
+        )
+
     except (TypeError, ValueError) as error:
         return jsonify({
             "message": str(error) or "Invalid settings"
         }), 400
 
-    expiry_enabled = data.get(
-        'expiry_notifications_enabled'
-    )
-
-    low_stock_enabled = data.get(
-        'low_stock_notifications_enabled'
-    )
-
-    connection = get_connection()
-    cursor = connection.cursor(dictionary=True)
+    connection = None
+    cursor = None
 
     try:
-        # Product must belong to the logged-in user.
-        cursor.execute(
-            """
+        connection = get_connection()
+        cursor = connection.cursor()
+
+        # Verify that the selected product belongs to this user.
+        cursor.execute("""
             SELECT id
             FROM products
             WHERE id = %s
               AND user_id = %s
             LIMIT 1
-            """,
-            (
-                product_id,
-                user_id
-            )
-        )
+        """, (
+            product_id,
+            user_id
+        ))
 
-        if not cursor.fetchone():
+        product = cursor.fetchone()
+
+        if not product:
             return jsonify({
-                "message": (
-                    "Product not found or does "
-                    "not belong to this user"
-                )
+                "message": "Product not found"
             }), 404
 
-        # product_id is UNIQUE in this table. Look up the row by
-        # product_id so legacy rows with a NULL user_id can be safely
-        # claimed by the verified owner of the product.
-        cursor.execute(
-            """
+        # Ensure that this user has a general settings row.
+        cursor.execute("""
             SELECT id
-            FROM product_reminder_settings
-            WHERE product_id = %s
+            FROM reminder_settings
+            WHERE user_id = %s
             LIMIT 1
-            """,
-            (product_id,)
-        )
+        """, (user_id,))
 
-        existing = cursor.fetchone()
+        general_settings = cursor.fetchone()
 
-        if existing:
-            # When a toggle is omitted, keep its current value.
-            cursor.execute(
-                """
-                UPDATE product_reminder_settings
-                SET
-                    expiry_reminder_days = %s,
-                    low_stock_threshold = %s,
-                    expiry_notifications_enabled =
-                        COALESCE(
-                            %s,
-                            expiry_notifications_enabled
-                        ),
-                    low_stock_notifications_enabled =
-                        COALESCE(
-                            %s,
-                            low_stock_notifications_enabled
-                        ),
-                    updated_at = NOW()
-                WHERE id = %s
-                  AND product_id = %s
-                """,
-                (
-                    expiry_days,
-                    low_stock_threshold,
-                    expiry_enabled,
-                    low_stock_enabled,
-                    existing['id'],
-                    product_id
-                )
-            )
-        else:
-            # New product-specific rows inherit the global
-            # notification toggles as enabled by default.
-            cursor.execute(
-                """
-                INSERT INTO product_reminder_settings
+        if not general_settings:
+            cursor.execute("""
+                INSERT INTO reminder_settings
                     (
-                        product_id,
+                        user_id,
                         expiry_reminder_days,
                         low_stock_threshold,
                         expiry_notifications_enabled,
                         low_stock_notifications_enabled,
+                        ai_notifications_enabled,
+                        reminder_time,
                         created_at,
-                        updated_at,
-                        user_id
+                        updated_at
                     )
                 VALUES
-                    (
-                        %s, %s, %s,
-                        COALESCE(%s, TRUE),
-                        COALESCE(%s, TRUE),
-                        NOW(), NOW(), %s
-                    )
-                """,
+                    (%s, 3, 1.00, TRUE, TRUE, TRUE,
+                     '08:00:00', NOW(), NOW())
+            """, (user_id,))
+
+        # Insert or update this user's product-specific settings.
+        # NULL numeric values inherit the global numeric settings.
+        # Omitted boolean values retain existing values; new rows default TRUE.
+        cursor.execute("""
+            INSERT INTO product_reminder_settings
                 (
                     product_id,
-                    expiry_days,
+                    user_id,
+                    expiry_reminder_days,
                     low_stock_threshold,
-                    expiry_enabled,
-                    low_stock_enabled,
-                    user_id
+                    expiry_notifications_enabled,
+                    low_stock_notifications_enabled,
+                    ai_notifications_enabled,
+                    created_at,
+                    updated_at
                 )
-            )
+            VALUES
+                (
+                    %s, %s, %s, %s,
+                    COALESCE(%s, TRUE),
+                    COALESCE(%s, TRUE),
+                    COALESCE(%s, TRUE),
+                    NOW(), NOW()
+                )
+            ON DUPLICATE KEY UPDATE
+                expiry_reminder_days = VALUES(expiry_reminder_days),
+                low_stock_threshold = VALUES(low_stock_threshold),
+
+                expiry_notifications_enabled =
+                    COALESCE(
+                        %s,
+                        expiry_notifications_enabled
+                    ),
+
+                low_stock_notifications_enabled =
+                    COALESCE(
+                        %s,
+                        low_stock_notifications_enabled
+                    ),
+
+                ai_notifications_enabled =
+                    COALESCE(
+                        %s,
+                        ai_notifications_enabled
+                    ),
+
+                updated_at = NOW()
+        """, (
+            product_id,
+            user_id,
+            expiry_days,
+            low_stock_threshold,
+            expiry_enabled,
+            low_stock_enabled,
+            ai_enabled,
+            expiry_enabled,
+            low_stock_enabled,
+            ai_enabled
+        ))
 
         connection.commit()
 
         return jsonify({
-            "message": (
-                "Product reminder settings "
-                "saved successfully"
-            )
+            "success": True,
+            "message": "Product reminder settings saved successfully",
+            "product_id": product_id
         }), 200
 
     except Exception as error:
-        connection.rollback()
+        if connection:
+            connection.rollback()
 
-        print(
-            "Update product reminder settings error:",
-            error
-        )
+        print("Update product reminder settings error:", error)
 
         return jsonify({
-            "message": (
-                "Failed to save product "
-                "reminder settings"
-            )
+            "success": False,
+            "message": "Failed to save product reminder settings",
+            "error": str(error)
         }), 500
 
     finally:
-        cursor.close()
-        connection.close()
+        if cursor:
+            cursor.close()
+
+        if connection:
+            connection.close()
 
 
 # -----------------------------------

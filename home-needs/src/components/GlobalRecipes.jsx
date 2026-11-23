@@ -1,6 +1,6 @@
 
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import './GlobalRecipes.css'
 
@@ -29,6 +29,71 @@ function getCurrentMealType(date = new Date()) {
 }
 
 
+
+
+function GRCustomDropdown({ value, onChange, options, ariaLabel, disabled = false, className = '' }) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef(null)
+  const selected = options.find(option => String(option.value) === String(value))
+
+  useEffect(() => {
+    if (!open) return
+    const handlePointerDown = event => {
+      if (!rootRef.current?.contains(event.target)) setOpen(false)
+    }
+    const handleKeyDown = event => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('touchstart', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('touchstart', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [open])
+
+  return (
+    <div className={`gr-custom-select ${className}`} ref={rootRef}>
+      <button
+        type="button"
+        className="gr-custom-select-trigger"
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen(current => !current)}
+      >
+        <span>{selected?.label ?? String(value ?? '')}</span>
+        <span className="gr-custom-select-chevron" aria-hidden="true">⌄</span>
+      </button>
+      {open && !disabled && (
+        <div className="gr-custom-select-menu" role="listbox" aria-label={ariaLabel}>
+          {options.map(option => {
+            const active = String(option.value) === String(value)
+            return (
+              <button
+                type="button"
+                role="option"
+                aria-selected={active}
+                className={`gr-custom-select-option${active ? ' selected' : ''}`}
+                key={String(option.value)}
+                onClick={() => {
+                  onChange(option.value)
+                  setOpen(false)
+                }}
+              >
+                <span>{option.label}</span>
+                {active && <span className="gr-custom-select-check" aria-hidden="true">✓</span>}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
 
 export default function GlobalRecipes({
 
@@ -85,6 +150,9 @@ export default function GlobalRecipes({
   const [message, setMessage] = useState('')
 
   const [error, setError] = useState('')
+  const [toast, setToast] = useState(null)
+  const [rejectionTarget, setRejectionTarget] = useState(null)
+  const [rejectionReason, setRejectionReason] = useState('')
 
   const [isAdmin, setIsAdmin] = useState(false)
 
@@ -129,6 +197,16 @@ export default function GlobalRecipes({
   })
 
 
+
+  const showToast = useCallback((text, type = 'success') => {
+    setToast({ text, type, id: Date.now() })
+  }, [])
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), 3500)
+    return () => window.clearTimeout(timer)
+  }, [toast])
 
   // Use the same ingredient matching and quantity validation rules as
 
@@ -1544,11 +1622,7 @@ export default function GlobalRecipes({
 
 
 
-      window.alert(
-
-        data.message || 'Meal cooked successfully!'
-
-      )
+      showToast(data.message || 'Meal cooked successfully!', 'success')
 
 
 
@@ -1686,83 +1760,41 @@ export default function GlobalRecipes({
 
 
 
-  // Admin approve or reject recipe
-
-  async function reviewRecipe(id, status) {
-
-    let rejection_reason = ''
-
-
-
-    if (status === 'rejected') {
-
-      rejection_reason =
-
-        window.prompt(
-
-          'Enter the reason for rejecting this recipe:'
-
-        ) || ''
-
-
-
-      if (!rejection_reason.trim()) return
-
+  // Admin approve or reject recipe. Rejection reason is collected in an in-app dialog.
+  async function reviewRecipe(id, status, reason = '') {
+    if (status === 'rejected' && !reason.trim()) {
+      setRejectionTarget(id)
+      setRejectionReason('')
+      return
     }
-
-
 
     try {
-
       const data = await request(
-
         `/admin/${id}/review`,
-
         {
-
           method: 'PATCH',
-
           body: JSON.stringify({
-
             status,
-
-            rejection_reason
-
+            rejection_reason: status === 'rejected' ? reason.trim() : ''
           })
-
         }
-
       )
 
-
-
-      setMessage(
-
-        data.message || `Recipe ${status}.`
-
-      )
-
-
+      setMessage(data.message || `Recipe ${status}.`)
+      showToast(data.message || `Recipe ${status}.`, 'success')
+      setRejectionTarget(null)
+      setRejectionReason('')
 
       await Promise.all([
-
         loadPending(),
-
         loadExplore()
-
       ])
 
-
-
     } catch (err) {
-
       setError(err.message)
-
+      showToast(err.message, 'error')
     }
-
   }
-
-
 
   // Select image from shared gallery
 
@@ -1982,63 +2014,46 @@ export default function GlobalRecipes({
 
 
 
-            <select
-
+            <GRCustomDropdown
               value={categoryFilter}
-
-              onChange={e =>
-
-                setCategoryFilter(e.target.value)
-
-              }
-
-            >
-
-              <option value="">All food categories</option>
-
-              <option>Vegetarian</option>
-
-              <option>Non-Vegetarian</option>
-              <option>Beverages</option>
-
-            </select>
+              onChange={setCategoryFilter}
+              ariaLabel="Filter by food category"
+              options={[
+                { value: '', label: 'All food categories' },
+                { value: 'Vegetarian', label: 'Vegetarian' },
+                { value: 'Non-Vegetarian', label: 'Non-Vegetarian' },
+                { value: 'Beverages', label: 'Beverages' }
+              ]}
+            />
 
 
 
-            <select
-
+            <GRCustomDropdown
               value={cookingFilter}
-
-              onChange={e =>
-
-                setCookingFilter(e.target.value)
-
-              }
-
-            >
-
-              <option value="">All cooking types</option>
-
-              <option>Quick Meals</option>
-
-              <option>Healthy Meals</option>
-
-              <option>Traditional Meals</option>
-              <option>Quick Drink</option>
-              <option>Healthy Drink</option>
-              <option>Traditional Drink</option>
-
-            </select>
+              onChange={setCookingFilter}
+              ariaLabel="Filter by cooking type"
+              options={[
+                { value: '', label: 'All cooking types' },
+                { value: 'Quick Meals', label: 'Quick Meals' },
+                { value: 'Healthy Meals', label: 'Healthy Meals' },
+                { value: 'Traditional Meals', label: 'Traditional Meals' },
+                { value: 'Quick Drink', label: 'Quick Drink' },
+                { value: 'Healthy Drink', label: 'Healthy Drink' },
+                { value: 'Traditional Drink', label: 'Traditional Drink' }
+              ]}
+            />
 
 
 
-            <select value={mealTypeFilter} onChange={e => setMealTypeFilter(e.target.value)} aria-label="Filter by meal category">
-
-              <option value="">All meal categories</option>
-
-              <option>Breakfast</option><option>Lunch</option><option>Dinner</option><option>Snacks</option><option>Beverages</option>
-
-            </select>
+            <GRCustomDropdown
+              value={mealTypeFilter}
+              onChange={setMealTypeFilter}
+              ariaLabel="Filter by meal category"
+              options={[
+                { value: '', label: 'All meal categories' },
+                ...['Breakfast', 'Lunch', 'Dinner', 'Snacks', 'Beverages'].map(value => ({ value, label: value }))
+              ]}
+            />
 
 
 
@@ -2550,14 +2565,10 @@ export default function GlobalRecipes({
 
 
 
-              <select
-
+              <GRCustomDropdown
                 value={recipeForm.category}
-
-                onChange={e => {
-                  const nextCategory = e.target.value
+                onChange={nextCategory => {
                   const isBeverage = nextCategory === 'Beverages'
-
                   setRecipeForm({
                     ...recipeForm,
                     category: nextCategory,
@@ -2569,15 +2580,13 @@ export default function GlobalRecipes({
                     )
                   })
                 }}
-
-              >
-
-                <option>Vegetarian</option>
-
-                <option>Non-Vegetarian</option>
-                <option>Beverages</option>
-
-              </select>
+                ariaLabel="Food category"
+                options={[
+                  { value: 'Vegetarian', label: 'Vegetarian' },
+                  { value: 'Non-Vegetarian', label: 'Non-Vegetarian' },
+                  { value: 'Beverages', label: 'Beverages' }
+                ]}
+              />
 
             </label>
 
@@ -2623,31 +2632,12 @@ export default function GlobalRecipes({
 
 
 
-              <select
-
+              <GRCustomDropdown
                 value={recipeForm.difficulty}
-
-                onChange={e =>
-
-                  setRecipeForm({
-
-                    ...recipeForm,
-
-                    difficulty: e.target.value
-
-                  })
-
-                }
-
-              >
-
-                <option>Easy</option>
-
-                <option>Medium</option>
-
-                <option>Hard</option>
-
-              </select>
+                onChange={value => setRecipeForm({ ...recipeForm, difficulty: value })}
+                ariaLabel="Difficulty"
+                options={['Easy', 'Medium', 'Hard'].map(value => ({ value, label: value }))}
+              />
 
             </label>
 
@@ -2657,27 +2647,20 @@ export default function GlobalRecipes({
 
               Meal category
 
-              <select
+              <GRCustomDropdown
                 value={recipeForm.meal_type}
-                onChange={e => setRecipeForm({
+                onChange={value => setRecipeForm({
                   ...recipeForm,
-                  meal_type: e.target.value,
-                  cooking_type: e.target.value === 'Beverages' ? 'Quick Drink' : 'Quick Meals'
+                  meal_type: value,
+                  cooking_type: value === 'Beverages' ? 'Quick Drink' : 'Quick Meals'
                 })}
-                required
+                ariaLabel="Meal category"
                 disabled={recipeForm.category === 'Beverages'}
-              >
-                {recipeForm.category === 'Beverages' ? (
-                  <option value="Beverages">Beverages</option>
-                ) : (
-                  <>
-                    <option>Breakfast</option>
-                    <option>Lunch</option>
-                    <option>Dinner</option>
-                    <option>Snacks</option>
-                  </>
-                )}
-              </select>
+                options={(recipeForm.category === 'Beverages'
+                  ? ['Beverages']
+                  : ['Breakfast', 'Lunch', 'Dinner', 'Snacks']
+                ).map(value => ({ value, label: value }))}
+              />
 
             </label>
 
@@ -2725,31 +2708,15 @@ export default function GlobalRecipes({
 
               Cooking type
 
-              <select
-
+              <GRCustomDropdown
                 value={recipeForm.cooking_type}
-
-                onChange={e => setRecipeForm({ ...recipeForm, cooking_type: e.target.value })}
-
-                required
-
-              >
-
-                {recipeForm.category === 'Beverages' ? (
-                  <>
-                    <option>Quick Drink</option>
-                    <option>Healthy Drink</option>
-                    <option>Traditional Drink</option>
-                  </>
-                ) : (
-                  <>
-                    <option>Quick Meals</option>
-                    <option>Healthy Meals</option>
-                    <option>Traditional Meals</option>
-                  </>
-                )}
-
-              </select>
+                onChange={value => setRecipeForm({ ...recipeForm, cooking_type: value })}
+                ariaLabel="Cooking type"
+                options={(recipeForm.category === 'Beverages'
+                  ? ['Quick Drink', 'Healthy Drink', 'Traditional Drink']
+                  : ['Quick Meals', 'Healthy Meals', 'Traditional Meals']
+                ).map(value => ({ value, label: value }))}
+              />
 
             </label>
 
@@ -2935,51 +2902,15 @@ export default function GlobalRecipes({
 
 
 
-              <select
-
-                aria-label={`Unit for ingredient ${index + 1}`}
-
-                required
-
+              <GRCustomDropdown
                 value={item.unit}
-
-                onChange={e =>
-
-                  updateIngredient(
-
-                    index,
-
-                    'unit',
-
-                    e.target.value
-
-                  )
-
-                }
-
-              >
-
-                <option value="Kg">Kg</option>
-
-                <option value="Gram">Gram</option>
-
-                <option value="Litre">Litre</option>
-
-                <option value="ml">ml</option>
-
-                <option value="Packet">Packet</option>
-
-                <option value="Piece">Piece</option>
-
-                <option value="Bottle">Bottle</option>
-
-                <option value="Tablespoon (15 ml)">Tablespoon (15 ml)</option>
-
-                <option value="Teaspoon (5 ml)">Teaspoon (5 ml)</option>
-
-                <option value="Cup (250 ml)">Cup (250 ml)</option>
-
-              </select>
+                onChange={value => updateIngredient(index, 'unit', value)}
+                ariaLabel={`Unit for ingredient ${index + 1}`}
+                options={[
+                  'Kg', 'Gram', 'Litre', 'ml', 'Packet', 'Piece', 'Bottle',
+                  'Tablespoon (15 ml)', 'Teaspoon (5 ml)', 'Cup (250 ml)'
+                ].map(value => ({ value, label: value }))}
+              />
 
 
 
@@ -3842,29 +3773,18 @@ export default function GlobalRecipes({
 
 
 
-                  <select
-
+                  <GRCustomDropdown
                     value={rating}
-
-                    onChange={e =>
-
-                      setRating(e.target.value)
-
-                    }
-
-                  >
-
-                    <option value="5">5 - Excellent</option>
-
-                    <option value="4">4 - Very good</option>
-
-                    <option value="3">3 - Good</option>
-
-                    <option value="2">2 - Fair</option>
-
-                    <option value="1">1 - Poor</option>
-
-                  </select>
+                    onChange={setRating}
+                    ariaLabel="Recipe rating"
+                    options={[
+                      { value: 5, label: '5 - Excellent' },
+                      { value: 4, label: '4 - Very good' },
+                      { value: 3, label: '3 - Good' },
+                      { value: 2, label: '2 - Fair' },
+                      { value: 1, label: '1 - Poor' }
+                    ]}
+                  />
 
                 </label>
 
@@ -4101,6 +4021,48 @@ export default function GlobalRecipes({
       )}
 
 
+
+      {toast && (
+        <div className={`gr-toast ${toast.type}`} role="status" aria-live="polite">
+          <span>{toast.text}</span>
+          <button type="button" aria-label="Close notification" onClick={() => setToast(null)}>×</button>
+        </div>
+      )}
+
+      {rejectionTarget !== null && (
+        <div className="gr-confirm-overlay" onClick={() => setRejectionTarget(null)}>
+          <section
+            className="gr-confirm-modal gr-rejection-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="gr-rejection-title"
+            onClick={event => event.stopPropagation()}
+          >
+            <div className="gr-confirm-icon" aria-hidden="true">!</div>
+            <h3 id="gr-rejection-title">Reject this recipe?</h3>
+            <p>Please enter a reason. The submitter will be able to see it.</p>
+            <textarea
+              rows="4"
+              maxLength="1000"
+              value={rejectionReason}
+              onChange={event => setRejectionReason(event.target.value)}
+              placeholder="Enter rejection reason..."
+              autoFocus
+            />
+            <div className="gr-confirm-actions">
+              <button type="button" className="gr-confirm-cancel" onClick={() => setRejectionTarget(null)}>Cancel</button>
+              <button
+                type="button"
+                className="gr-confirm-accept"
+                disabled={!rejectionReason.trim()}
+                onClick={() => reviewRecipe(rejectionTarget, 'rejected', rejectionReason)}
+              >
+                Confirm Rejection
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* Shared Meal Image Gallery */}
 

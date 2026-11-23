@@ -75,8 +75,8 @@ async function registerForegroundListener(messaging) {
 
       await registration.showNotification(title, {
         body,
-        icon: '/favicon.ico',
-        badge: '/favicon.ico',
+        icon: '/icons/icon-192.webp',
+        badge: '/icons/icon-192.webp',
         tag: `home-needs-${tag}`,
         renotify: false,
         data: { url: '/' }

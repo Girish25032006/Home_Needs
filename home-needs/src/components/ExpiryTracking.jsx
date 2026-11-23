@@ -1,10 +1,74 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 
 import './ExpiryTracking.css'
 
 import API_URL from '../api'
 
 
+
+
+function ExpiryCustomDropdown({ value, options, onChange, ariaLabel, className = '' }) {
+  const [isOpen, setIsOpen] = useState(false)
+  const dropdownRef = useRef(null)
+  const selectedOption = options.find(option => option.value === value) || options[0]
+
+  useEffect(() => {
+    if (!isOpen) return undefined
+
+    const handlePointerDown = event => {
+      if (!dropdownRef.current?.contains(event.target)) setIsOpen(false)
+    }
+    const handleKeyDown = event => {
+      if (event.key === 'Escape') setIsOpen(false)
+    }
+
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('touchstart', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('touchstart', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [isOpen])
+
+  return (
+    <div className={`expiry-custom-dropdown ${className}`} ref={dropdownRef}>
+      <button
+        type="button"
+        className="expiry-custom-dropdown-trigger"
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(open => !open)}
+      >
+        <span>{selectedOption?.label || ''}</span>
+        <span className={`expiry-custom-dropdown-chevron ${isOpen ? 'open' : ''}`} aria-hidden="true">⌄</span>
+      </button>
+      {isOpen && (
+        <div className="expiry-custom-dropdown-menu" role="listbox" aria-label={ariaLabel}>
+          {options.map(option => (
+            <button
+              type="button"
+              role="option"
+              aria-selected={value === option.value}
+              key={option.value}
+              className={`expiry-custom-dropdown-option ${value === option.value ? 'selected' : ''}`}
+              onClick={() => {
+                onChange(option.value)
+                setIsOpen(false)
+              }}
+            >
+              <span>{option.label}</span>
+              {value === option.value && <span className="expiry-custom-dropdown-check" aria-hidden="true">✓</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 function ExpiryTracking() {
 
@@ -33,6 +97,8 @@ function ExpiryTracking() {
   const [actionMessage, setActionMessage] = useState('')
 
   const [archiveCandidates, setArchiveCandidates] = useState([])
+  const [archivedProducts, setArchivedProducts] = useState([])
+  const [archiveConfirmProduct, setArchiveConfirmProduct] = useState(null)
 
   const [actionModal, setActionModal] = useState(null)
 
@@ -43,6 +109,18 @@ function ExpiryTracking() {
   const [modalExpiryDate, setModalExpiryDate] = useState('')
   const [expiredExceptionConfirmed, setExpiredExceptionConfirmed] = useState(false)
   const [expiredExceptionReason, setExpiredExceptionReason] = useState('')
+  const [toast, setToast] = useState(null)
+  const toastTimerRef = useRef(null)
+
+  const showToast = (message, type = 'info') => {
+    setToast({ message, type })
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => setToast(null), 3600)
+  }
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+  }, [])
 
 
 
@@ -125,6 +203,20 @@ function ExpiryTracking() {
   }
 
 
+
+  const fetchArchivedProducts = async () => {
+    try {
+      const response = await fetch(`${API_URL}/expiry/archived`, {
+        credentials: 'include'
+      })
+      if (!response.ok) throw new Error('Unable to fetch archived products')
+      const data = await response.json()
+      setArchivedProducts(Array.isArray(data) ? data : [])
+    } catch (err) {
+      console.error('Archived products error:', err)
+      setArchivedProducts([])
+    }
+  }
 
   const fetchProductImages = async () => {
     try {
@@ -500,7 +592,7 @@ function ExpiryTracking() {
 
       if (!modalExpiryDate) {
 
-        window.alert('Please select an expiry date.')
+        showToast('Please select an expiry date.', 'warning')
 
         return
 
@@ -534,7 +626,7 @@ function ExpiryTracking() {
 
       } catch (err) {
 
-        window.alert(err.message)
+        showToast(err.message || 'Something went wrong. Please try again.', 'error')
 
       } finally {
 
@@ -551,13 +643,13 @@ function ExpiryTracking() {
     const quantity = Number(modalQuantity)
     const isExpiredConsumption = type === 'consume' && getDaysRemaining(product.expiry_date) < 0
     if (isExpiredConsumption && (!expiredExceptionConfirmed || !expiredExceptionReason.trim())) {
-      window.alert('Please confirm the warning and enter a reason before recording this exception.')
+      showToast('Please confirm the warning and enter a reason before recording this exception.', 'warning')
       return
     }
 
     if (!Number.isFinite(quantity) || quantity <= 0 || quantity > Number(product.quantity)) {
 
-      window.alert(`Enter a quantity greater than zero and not more than ${product.quantity} ${product.unit || ''}.`)
+      showToast(`Enter a quantity greater than zero and not more than ${product.quantity} ${product.unit || ''}.`, 'warning')
 
       return
 
@@ -627,7 +719,7 @@ function ExpiryTracking() {
 
     } catch (err) {
 
-      window.alert(err.message)
+      showToast(err.message || 'Something went wrong. Please try again.', 'error')
 
     } finally {
 
@@ -649,44 +741,48 @@ function ExpiryTracking() {
 
 
 
-  const archiveProduct = async (product) => {
-
+  const archiveProduct = (product) => {
     if (Number(product.quantity) > 0) {
-
-      window.alert('Only products with zero stock can be archived.')
-
+      showToast('Only products with zero stock can be archived.', 'warning')
       return
-
     }
-
-    if (!window.confirm(`Archive ${product.product_name}? It will be hidden from active inventory.`)) return
-
-
-
-    setActionLoading(true)
-
-    setActionMessage('')
-
-    try {
-
-      const data = await postExpiryAction(`/expiry/archive/${product.id}`, {})
-
-      setActionMessage(`${product.product_name} archived successfully.`)
-
-      await fetchProducts()
-
-    } catch (err) {
-
-      window.alert(err.message)
-
-    } finally {
-
-      setActionLoading(false)
-
-    }
-
+    setArchiveConfirmProduct(product)
   }
 
+  const confirmArchiveProduct = async () => {
+    if (!archiveConfirmProduct || actionLoading) return
+    const product = archiveConfirmProduct
+    setActionLoading(true)
+    setActionMessage('')
+    try {
+      await postExpiryAction(`/expiry/archive/${product.id}`, {})
+      setActionMessage(`${product.product_name} archived successfully.`)
+      setArchiveConfirmProduct(null)
+      await Promise.all([fetchProducts(), fetchArchivedProducts()])
+      showToast(`${product.product_name} archived successfully.`, 'success')
+    } catch (err) {
+      showToast(err.message || 'Something went wrong. Please try again.', 'error')
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+
+
+  const restoreArchivedProduct = async (product) => {
+    if (!product || actionLoading) return
+    setActionLoading(true)
+    try {
+      await postExpiryAction(`/expiry/restore/${product.id}`, {})
+      await Promise.all([fetchProducts(), fetchArchivedProducts()])
+      window.dispatchEvent(new Event('productsUpdated'))
+      showToast(`${product.product_name} restored to active inventory.`, 'success')
+    } catch (err) {
+      showToast(err.message || 'Unable to restore this product. Please try again.', 'error')
+    } finally {
+      setActionLoading(false)
+    }
+  }
 
 
   const addToShoppingList = (product) => {
@@ -703,11 +799,7 @@ function ExpiryTracking() {
 
     }))
 
-    window.alert(
-
-      `Requested adding ${product.product_name} to your shopping list. If your Shopping List module does not listen for this event, add the product there manually.`
-
-    )
+    showToast(`Requested adding ${product.product_name} to your shopping list.`, 'success')
 
   }
 
@@ -837,6 +929,30 @@ function ExpiryTracking() {
   return (
 
     <main className="expiry-tracking">
+      {toast && (
+        <div className={`expiry-toast expiry-toast-${toast.type}`} role={toast.type === 'error' || toast.type === 'warning' ? 'alert' : 'status'}>
+          <span className="expiry-toast-icon" aria-hidden="true">{toast.type === 'success' ? '✓' : toast.type === 'warning' ? '!' : toast.type === 'error' ? '×' : 'i'}</span>
+          <span className="expiry-toast-message">{toast.message}</span>
+          <button type="button" className="expiry-toast-close" onClick={() => setToast(null)} aria-label="Dismiss notification">×</button>
+        </div>
+      )}
+
+      {archiveConfirmProduct && (
+        <div className="expiry-archive-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !actionLoading) setArchiveConfirmProduct(null)
+        }}>
+          <section className="expiry-archive-dialog" role="dialog" aria-modal="true" aria-labelledby="expiry-archive-title">
+            <div className="expiry-archive-icon">📦</div>
+            <p className="expiry-eyebrow">INVENTORY CLEANUP</p>
+            <h2 id="expiry-archive-title">Archive {archiveConfirmProduct.product_name}?</h2>
+            <p>This product will be hidden from your active inventory. You can continue after confirming.</p>
+            <div className="expiry-archive-actions">
+              <button type="button" className="expiry-archive-cancel" onClick={() => setArchiveConfirmProduct(null)} disabled={actionLoading}>Cancel</button>
+              <button type="button" className="expiry-archive-confirm" onClick={confirmArchiveProduct} disabled={actionLoading}>{actionLoading ? 'Archiving…' : 'Yes, Archive'}</button>
+            </div>
+          </section>
+        </div>
+      )}
 
       <header className="expiry-page-header">
 
@@ -1052,14 +1168,17 @@ function ExpiryTracking() {
               <input type="search" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} placeholder="Search products..." aria-label="Search products" />
               {searchTerm && <button type="button" onClick={() => setSearchTerm('')} aria-label="Clear search">×</button>}
             </label>
-            <select className="expiry-sort" value={sortBy} onChange={event => setSortBy(event.target.value)} aria-label="Sort products">
-
-            <option value="expiry">Sort: Expiry date</option>
-
-            <option value="name">Sort: Product name</option>
-
-            <option value="quantity">Sort: Quantity</option>
-            </select>
+            <ExpiryCustomDropdown
+              className="expiry-sort-dropdown"
+              value={sortBy}
+              onChange={setSortBy}
+              ariaLabel="Sort products"
+              options={[
+                { value: 'expiry', label: 'Sort: Expiry date' },
+                { value: 'name', label: 'Sort: Product name' },
+                { value: 'quantity', label: 'Sort: Quantity' }
+              ]}
+            />
           </div>
         </div>
 
@@ -1159,7 +1278,7 @@ function ExpiryTracking() {
 
               <div className="expiry-archive-row" key={product.id}>
 
-                <div>
+                <div className="expiry-archive-product-info">
 
                   <strong>{product.product_name}</strong>
 
@@ -1193,6 +1312,9 @@ function ExpiryTracking() {
 
       )}
 
+
+
+      
 
 
       <section className="expiry-quick-actions">
@@ -1271,58 +1393,7 @@ function ExpiryTracking() {
 
 
 
-      <section className="expiry-section expiry-wastage-section">
-
-        <div className="section-heading-row">
-
-          <div>
-
-            <p className="expiry-eyebrow">WASTE MANAGEMENT</p>
-
-            <h2>Wastage History</h2>
-
-            <p>Track products and quantities removed from your household stock.</p>
-
-          </div>
-
-          <button type="button" className="expiry-view-all" onClick={fetchWastage}>Refresh ↻</button>
-
-        </div>
-
-        {wastage.length ? (
-
-          <div className="expiry-wastage-list">
-
-            {wastage.slice(0, 8).map(item => (
-
-              <div className="expiry-wastage-row" key={item.id}>
-
-                <span className="wastage-icon">🗑️</span>
-
-                <div className="wastage-info">
-
-                  <strong>{item.product_name}</strong>
-
-                  <small>{item.reason || 'Discarded'} · {formatDate(item.discard_date)}</small>
-
-                </div>
-
-                <strong className="wastage-quantity">-{item.quantity_wasted} {item.unit}</strong>
-
-              </div>
-
-            ))}
-
-          </div>
-
-        ) : (
-
-          <div className="expiry-empty-state"><span>✓</span><div><strong>No wastage recorded yet</strong><p>Discarded quantities will appear here.</p></div></div>
-
-        )}
-
-      </section>
-
+      
 
 
       {imagePreview && (
@@ -1445,17 +1516,18 @@ function ExpiryTracking() {
 
                     <span>Reason for wastage</span>
 
-                    <select value={modalReason} onChange={(event) => setModalReason(event.target.value)}>
-
-                      <option value="Expired">Expired</option>
-
-                      <option value="Spoiled">Spoiled</option>
-
-                      <option value="Damaged">Damaged</option>
-
-                      <option value="Other">Other</option>
-
-                    </select>
+                    <ExpiryCustomDropdown
+                      className="expiry-modal-reason-dropdown"
+                      value={modalReason}
+                      onChange={setModalReason}
+                      ariaLabel="Reason for wastage"
+                      options={[
+                        { value: 'Expired', label: 'Expired' },
+                        { value: 'Spoiled', label: 'Spoiled' },
+                        { value: 'Damaged', label: 'Damaged' },
+                        { value: 'Other', label: 'Other' }
+                      ]}
+                    />
 
                   </label>
 

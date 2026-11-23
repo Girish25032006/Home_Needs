@@ -20,11 +20,15 @@ function Dashboard({ onNavigate }) {
   const [activeBar, setActiveBar] = useState(null)
   const [activeLinePoint, setActiveLinePoint] = useState(null)
   const [chartType, setChartType] = useState('bar')
+  const [chartMenuOpen, setChartMenuOpen] = useState(false)
   const [galleryImages, setGalleryImages] = useState([])
   const [brokenGalleryImages, setBrokenGalleryImages] = useState({})
   const [selectedProductImage, setSelectedProductImage] = useState(null)
   const [selectedPredictionProduct, setSelectedPredictionProduct] = useState(null)
   const [shoppingActionMessage, setShoppingActionMessage] = useState(null)
+  const [quantityModalProduct, setQuantityModalProduct] = useState(null)
+  const [quantityInput, setQuantityInput] = useState('')
+  const [savingShoppingQuantity, setSavingShoppingQuantity] = useState(false)
 
   const fetchAnalytics = async () => {
     try {
@@ -283,16 +287,43 @@ function Dashboard({ onNavigate }) {
     return possibleMatches.length === 1 ? possibleMatches[0].image_url : null
   }
 
-  const addToShoppingList = async (item) => {
+  const openShoppingQuantityModal = (item) => {
     const recommendedQuantity = getRecommendedQuantity(item)
 
     if (recommendedQuantity <= 0) {
-      setShoppingActionMessage({ type: 'info', text: `No additional quantity is required for ${item.product_name || 'this product'}.` })
+      setShoppingActionMessage({
+        type: 'info',
+        text: `No additional quantity is required for ${item.product_name || 'this product'}.`
+      })
       return
     }
 
     setShoppingActionMessage(null)
-    setAddingProduct(item.product_id)
+    setQuantityModalProduct(item)
+    setQuantityInput(String(recommendedQuantity))
+  }
+
+  const closeShoppingQuantityModal = () => {
+    if (savingShoppingQuantity) return
+    setQuantityModalProduct(null)
+    setQuantityInput('')
+  }
+
+  const addToShoppingList = async () => {
+    if (!quantityModalProduct || savingShoppingQuantity) return
+
+    const requiredQuantity = Number(quantityInput)
+
+    if (!Number.isFinite(requiredQuantity) || requiredQuantity <= 0) {
+      setShoppingActionMessage({
+        type: 'error',
+        text: 'Please enter a quantity greater than zero.'
+      })
+      return
+    }
+
+    setSavingShoppingQuantity(true)
+    setShoppingActionMessage(null)
 
     try {
       const response = await fetch(
@@ -304,8 +335,8 @@ function Dashboard({ onNavigate }) {
           },
           credentials: 'include',
           body: JSON.stringify({
-            product_id: item.product_id,
-            required_quantity: recommendedQuantity
+            product_id: quantityModalProduct.product_id,
+            required_quantity: requiredQuantity
           })
         }
       )
@@ -318,16 +349,21 @@ function Dashboard({ onNavigate }) {
 
       setShoppingActionMessage({
         type: 'success',
-        text: `${data.product_name || item.product_name} (${recommendedQuantity} ${item.unit || 'units'}) added to your Shopping List.`
+        text: `${data.product_name || quantityModalProduct.product_name} (${requiredQuantity} ${quantityModalProduct.unit || 'units'}) added to your Shopping List.`
       })
 
+      setQuantityModalProduct(null)
+      setQuantityInput('')
       await fetchShoppingList()
       window.dispatchEvent(new Event('shoppingListUpdated'))
     } catch (err) {
       console.error('Shopping list error:', err)
-      setShoppingActionMessage({ type: 'error', text: err.message || 'Unable to add product to Shopping List.' })
+      setShoppingActionMessage({
+        type: 'error',
+        text: err.message || 'Unable to add product to Shopping List.'
+      })
     } finally {
-      setAddingProduct(null)
+      setSavingShoppingQuantity(false)
     }
   }
 
@@ -496,18 +532,39 @@ function Dashboard({ onNavigate }) {
             </div>
 
             <div className="spending-header-actions">
-              <label className="chart-type-control">
+              <div className="chart-type-control">
                 <span>Chart</span>
-                <select
-                  value={chartType}
-                  onChange={event => setChartType(event.target.value)}
-                  aria-label="Select monthly spending chart type"
-                >
-                  <option value="bar">Bar</option>
-                  <option value="line">Line</option>
-                  <option value="pie">Pie</option>
-                </select>
-              </label>
+                <div className="chart-type-dropdown">
+                  <button
+                    type="button"
+                    className="chart-type-trigger"
+                    aria-label="Select monthly spending chart type"
+                    aria-haspopup="listbox"
+                    aria-expanded={chartMenuOpen}
+                    onClick={() => setChartMenuOpen(open => !open)}
+                  >
+                    <span>{chartType === 'bar' ? 'Bar' : chartType === 'line' ? 'Line' : 'Pie'}</span>
+                    <span className={`chart-type-chevron${chartMenuOpen ? ' is-open' : ''}`} aria-hidden="true">⌄</span>
+                  </button>
+                  {chartMenuOpen && (
+                    <div className="chart-type-menu" role="listbox" aria-label="Chart type">
+                      {['bar', 'line', 'pie'].map(type => (
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={chartType === type}
+                          className={chartType === type ? 'selected' : ''}
+                          key={type}
+                          onClick={() => { setChartType(type); setChartMenuOpen(false) }}
+                        >
+                          {type.charAt(0).toUpperCase() + type.slice(1)}
+                          {chartType === type && <span aria-hidden="true">✓</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
 
               <div className="section-total">
                 <small>5-Month Total</small>
@@ -1013,17 +1070,17 @@ function Dashboard({ onNavigate }) {
                         </div>
                       )}
 
-                      <div className="ai-product-details">
-                        <button
-                          type="button"
-                          className="ai-prediction-product-name"
-                          onClick={() => { setSelectedPredictionProduct(item); setShoppingActionMessage(null) }}
-                          aria-label={`View AI prediction details for ${item.product_name}`}
-                        >
+                      <button
+                        type="button"
+                        className="ai-product-details ai-prediction-open-details"
+                        onClick={() => { setSelectedPredictionProduct(item); setShoppingActionMessage(null) }}
+                        aria-label={`View AI prediction details for ${item.product_name}`}
+                      >
+                        <strong className="ai-prediction-product-name">
                           {item.product_name}
-                        </button>
-                        <small className="ai-prediction-details-hint">View prediction details</small>
-                      </div>
+                        </strong>
+                        <span className="ai-prediction-row-arrow" aria-hidden="true">›</span>
+                      </button>
 
                       <div className={`prediction-badge ${badgeClass}`}>
                         {days <= 0
@@ -1033,8 +1090,6 @@ function Dashboard({ onNavigate }) {
                             : `${Math.ceil(days)} days`}
                       </div>
 
-                      <span className="prediction-arrow">›</span>
-
                       <button
                         className="prediction-add-button"
                         
@@ -1042,7 +1097,7 @@ function Dashboard({ onNavigate }) {
                           addingProduct !== null ||
                           recommendedQuantity <= 0
                         }
-                        onClick={() => addToShoppingList(item)}
+                        onClick={() => openShoppingQuantityModal(item)}
                       >
                         {addingProduct === item.product_id
                           ? '…'
@@ -1147,10 +1202,100 @@ function Dashboard({ onNavigate }) {
               type="button"
               className="prediction-details-add-button"
               disabled={addingProduct !== null || getRecommendedQuantity(selectedPredictionProduct) <= 0}
-              onClick={() => addToShoppingList(selectedPredictionProduct)}
+              onClick={() => openShoppingQuantityModal(selectedPredictionProduct)}
             >
               {addingProduct === selectedPredictionProduct.product_id ? 'Adding…' : getRecommendedQuantity(selectedPredictionProduct) > 0 ? '＋ Add to Shopping List' : '✓ Stock is sufficient'}
             </button>
+          </section>
+        </div>
+      )}
+
+      {quantityModalProduct && (
+        <div
+          className="shopping-quantity-backdrop"
+          role="presentation"
+          onClick={closeShoppingQuantityModal}
+        >
+          <section
+            className="shopping-quantity-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="shopping-quantity-title"
+            onClick={event => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="shopping-quantity-close"
+              onClick={closeShoppingQuantityModal}
+              disabled={savingShoppingQuantity}
+              aria-label="Close quantity adjustment"
+            >
+              ×
+            </button>
+
+            <span className="shopping-quantity-kicker">SHOPPING LIST</span>
+            <div className="shopping-quantity-icon">
+              {getGalleryImage(quantityModalProduct.product_name) &&
+              !brokenGalleryImages[quantityModalProduct.product_name] ? (
+                <img
+                  src={getGalleryImage(quantityModalProduct.product_name)}
+                  alt={quantityModalProduct.product_name}
+                />
+              ) : getProductIcon(quantityModalProduct.product_name)}
+            </div>
+
+            <h2 id="shopping-quantity-title">
+              Add {quantityModalProduct.product_name}
+            </h2>
+            <p className="shopping-quantity-description">
+              Review the suggested quantity or enter the amount you want to buy.
+            </p>
+
+            <div className="shopping-quantity-suggestion">
+              <span>AI suggested quantity</span>
+              <strong>
+                {getRecommendedQuantity(quantityModalProduct)} {quantityModalProduct.unit || 'units'}
+              </strong>
+            </div>
+
+            <label className="shopping-quantity-label" htmlFor="shopping-quantity-input">
+              Quantity to add ({quantityModalProduct.unit || 'units'})
+            </label>
+            <input
+              id="shopping-quantity-input"
+              className="shopping-quantity-input"
+              type="number"
+              min="0.01"
+              step="any"
+              inputMode="decimal"
+              value={quantityInput}
+              onChange={event => setQuantityInput(event.target.value)}
+              disabled={savingShoppingQuantity}
+              autoFocus
+            />
+
+            <div className="shopping-quantity-actions">
+              <button
+                type="button"
+                className="shopping-quantity-cancel"
+                onClick={closeShoppingQuantityModal}
+                disabled={savingShoppingQuantity}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="shopping-quantity-confirm"
+                onClick={addToShoppingList}
+                disabled={
+                  savingShoppingQuantity ||
+                  !Number.isFinite(Number(quantityInput)) ||
+                  Number(quantityInput) <= 0
+                }
+              >
+                {savingShoppingQuantity ? 'Adding…' : 'Add to Shopping List'}
+              </button>
+            </div>
           </section>
         </div>
       )}

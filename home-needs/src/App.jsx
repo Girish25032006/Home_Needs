@@ -65,7 +65,6 @@ import Settings from './components/Settings'
 
 
 
-import BarcodeScanner from './components/BarcodeScanner'
 
 
 
@@ -197,10 +196,6 @@ function App() {
   const [productCatalog, setProductCatalog] = useState([])
 
   const [showAddShoppingModal, setShowAddShoppingModal] = useState(false)
-
-
-
-  const [initialBarcode, setInitialBarcode] = useState('')
 
 
 
@@ -4471,70 +4466,7 @@ function App() {
 
 
           </button>
-
-
-
-
-
-
-
-          {/* Barcode Scanner */}
-
-
-
-          <button
-
-
-
-            className={`nav-item ${
-
-
-
-              page === 'barcode' ? 'active' : ''
-
-
-
-            }`}
-
-
-
-            onClick={() => {
-
-
-
-              setPage('barcode')
-
-
-
-              closeMobileSidebar()
-
-
-
-            }}
-
-
-
-          >
-
-
-
-            <span className="nav-icon">📷</span>
-
-
-
-            <span className="nav-label">Barcode Scanner</span>
-
-
-
-          </button>
-
-
-
-
-
-
-
-          {/* Shopping List */}
+{/* Shopping List */}
 
 
 
@@ -5749,50 +5681,7 @@ function App() {
 
 
           {page === 'profile' && <Profile />}
-
-
-
-
-
-
-
-          {page === 'barcode' && (
-
-
-
-  <BarcodeScanner
-
-
-
-    onAddNewProduct={(scannedBarcode) => {
-
-
-
-      setInitialBarcode(scannedBarcode)
-
-
-
-      setPage('add')
-
-
-
-    }}
-
-
-
-  />
-
-
-
-)}
-
-
-
-
-
-
-
-          {/* Add Product */}
+{/* Add Product */}
 
 
 
@@ -5837,13 +5726,6 @@ function App() {
 
 
   onSave={addProduct}
-
-
-
-  initialBarcode={initialBarcode}
-
-
-
 />
 
 
@@ -7874,10 +7756,7 @@ function App() {
           className={`mobile-nav-item mobile-nav-add ${page === 'add' ? 'active' : ''}`}
 
           onClick={() => {
-
-            setInitialBarcode('')
-
-            setPage('add')
+setPage('add')
 
           }}
 

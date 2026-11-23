@@ -19,6 +19,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
+
 messaging.onBackgroundMessage((payload) => {
   console.log("Background FCM message:", payload);
 
@@ -32,9 +33,18 @@ messaging.onBackgroundMessage((payload) => {
       payload.notification?.body ||
       payload.data?.body ||
       "You have a new household reminder.",
-    icon: "/favicon.ico",
+
+    icon: "/icons/icon-192.webp",
+    badge: "/icons/icon-192.webp",
+
+    tag:
+      payload.data?.notification_id ||
+      `home-needs-${payload.data?.type || "reminder"}-${payload.data?.product_id || "general"}`,
+
+    renotify: false,
+
     data: {
-      url: "/"
+      url: payload.data?.url || "/"
     }
   };
 

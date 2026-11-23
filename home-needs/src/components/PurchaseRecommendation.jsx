@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import './PurchaseRecommendation.css'
 import API_URL from '../api'
 
@@ -9,13 +9,15 @@ function PurchaseRecommendation() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [addingId, setAddingId] = useState(null)
-  const [addingSelected, setAddingSelected] = useState(false)
+  const [addingSelected, setAddingSelected] = useState(false) 
   const [message, setMessage] = useState('')
   const [priorityFilter, setPriorityFilter] = useState('all')
   const [selectedIds, setSelectedIds] = useState([])
   const [quantities, setQuantities] = useState({})
   const [budget, setBudget] = useState('')
   const [daysToMaintain, setDaysToMaintain] = useState(7)
+  const [durationDropdownOpen, setDurationDropdownOpen] = useState(false)
+  const durationDropdownRef = useRef(null)
   const [budgetPlanGenerated, setBudgetPlanGenerated] = useState(false)
   const [activeProductImage, setActiveProductImage] = useState(null)
   const [productImages, setProductImages] = useState({})
@@ -24,6 +26,28 @@ function PurchaseRecommendation() {
   const [confirmingAdd, setConfirmingAdd] = useState(false)
   const [bulkConfirmationQueue, setBulkConfirmationQueue] = useState([])
   const [bulkConfirmationTotal, setBulkConfirmationTotal] = useState(0)
+
+  useEffect(() => {
+    if (!durationDropdownOpen) return
+
+    const handlePointerDown = (event) => {
+      if (durationDropdownRef.current && !durationDropdownRef.current.contains(event.target)) {
+        setDurationDropdownOpen(false)
+      }
+    }
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setDurationDropdownOpen(false)
+    }
+
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('touchstart', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('touchstart', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [durationDropdownOpen])
 
   const fetchRecommendations = async () => {
     setLoading(true)
@@ -367,10 +391,44 @@ function PurchaseRecommendation() {
           <div className="section-title-row"><span className="section-heading-icon">💡</span><div><h2>Smart Purchase Plan</h2><p>AI-recommended items based on your consumption pattern</p></div></div>
           <div className="duration-and-bulk-actions">
             <div className="duration-control">
-              <label htmlFor="maintain-days">Maintain stock for</label>
-              <select id="maintain-days" value={daysToMaintain} onChange={(event) => { setDaysToMaintain(Number(event.target.value)); setQuantities({}); setSelectedIds([]); setBudgetPlanGenerated(false) }}>
-                <option value={3}>3 days</option><option value={7}>7 days (Default)</option><option value={15}>15 days</option><option value={30}>30 days</option>
-              </select>
+              <label id="maintain-days-label">Maintain stock for</label>
+              <div className="duration-dropdown" ref={durationDropdownRef}>
+                <button
+                  type="button"
+                  id="maintain-days"
+                  className="duration-dropdown-trigger"
+                  aria-labelledby="maintain-days-label"
+                  aria-haspopup="listbox"
+                  aria-expanded={durationDropdownOpen}
+                  onClick={() => setDurationDropdownOpen((open) => !open)}
+                >
+                  <span>{daysToMaintain} days{daysToMaintain === 7 ? ' (Default)' : ''}</span>
+                  <span className={`duration-dropdown-chevron ${durationDropdownOpen ? 'open' : ''}`} aria-hidden="true">⌄</span>
+                </button>
+                {durationDropdownOpen && (
+                  <div className="duration-dropdown-menu" role="listbox" aria-labelledby="maintain-days-label">
+                    {[3, 7, 15, 30].map((days) => (
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={daysToMaintain === days}
+                        className={`duration-dropdown-option ${daysToMaintain === days ? 'active' : ''}`}
+                        key={days}
+                        onClick={() => {
+                          setDaysToMaintain(days)
+                          setQuantities({})
+                          setSelectedIds([])
+                          setBudgetPlanGenerated(false)
+                          setDurationDropdownOpen(false)
+                        }}
+                      >
+                        <span>{days} days{days === 7 ? ' (Default)' : ''}</span>
+                        {daysToMaintain === days && <span className="duration-dropdown-check" aria-hidden="true">✓</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
             {!loading && !error && recommendedItems.length > 0 && (
               <div className="top-bulk-add-wrap">

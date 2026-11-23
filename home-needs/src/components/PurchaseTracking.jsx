@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-
-import { Html5Qrcode } from 'html5-qrcode'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 import './PurchaseTracking.css'
 
@@ -16,6 +15,10 @@ function PurchaseTracking({
 
   const [productName, setProductName] = useState('')
 
+  const [productDropdownOpen, setProductDropdownOpen] = useState(false)
+
+  const productFieldRef = useRef(null)
+
   const [quantity, setQuantity] = useState('')
 
   const [unit, setUnit] = useState('Kg')
@@ -23,7 +26,9 @@ function PurchaseTracking({
   const [amountPaid, setAmountPaid] = useState('')
 
   const [purchaseDate, setPurchaseDate] = useState('')
+
   const [expiryDate, setExpiryDate] = useState('')
+
   const [expiredStockModal, setExpiredStockModal] = useState(null)
 
   // Regular purchases teach the recurring pattern; additional purchases only add stock.
@@ -37,14 +42,25 @@ function PurchaseTracking({
   const [availableProducts, setAvailableProducts] = useState([])
 
   const [loading, setLoading] = useState(false)
+  const [toast, setToast] = useState(null)
+  const toastTimerRef = useRef(null)
 
-  const [scannerOpen, setScannerOpen] = useState(false)
+  const showToast = (message, type = 'info') => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    setToast({ message, type })
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null)
+      toastTimerRef.current = null
+    }, 3500)
+  }
 
-  const [barcode, setBarcode] = useState('')
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    }
+  }, [])
 
-  const [barcodeMessage, setBarcodeMessage] = useState('')
-
-  const [barcodeLookupLoading, setBarcodeLookupLoading] = useState(false)
+  const [showPurchaseConfirm, setShowPurchaseConfirm] = useState(false)
 
   const currentDate = new Date()
 
@@ -88,198 +104,6 @@ function PurchaseTracking({
 
   ]
 
-  // Barcode lookup uses the logged-in user's saved products.
-
-  const lookupBarcode = async (scannedBarcode) => {
-
-    const code = String(scannedBarcode || '').trim()
-
-    if (!code) return
-
-    setBarcode(code)
-
-    setBarcodeLookupLoading(true)
-
-    setBarcodeMessage('Checking this barcode...')
-
-    try {
-
-      const response = await fetch(
-
-        `${API_URL}/barcode-products/${encodeURIComponent(code)}`,
-
-        { credentials: 'include' }
-
-      )
-
-      const data = await response.json().catch(() => ({}))
-
-      if (response.ok && data && (data.product || data.product_name || data.productName || data.name)) {
-
-        const product = data.product || data
-
-        setProductName(product.product_name || product.productName || product.name || '')
-
-        if (product.unit) setUnit(product.unit)
-
-        setBarcodeMessage('Product found. Check the details and enter your purchase information.')
-
-      } else if (response.status === 404) {
-
-        setProductName('')
-
-        setBarcodeMessage('Product not found in your saved products. Enter the product name manually to continue.')
-
-      } else if (response.status === 401) {
-
-        setBarcodeMessage('Your session has expired. Please log in again and scan the barcode.')
-
-      } else {
-
-        setBarcodeMessage(data.message || 'Could not look up this barcode. You can enter product details manually.')
-
-      }
-
-    } catch (error) {
-
-      console.error('Barcode lookup error:', error)
-
-      setBarcodeMessage('Could not connect to the server. You can enter product details manually.')
-
-    } finally {
-
-      setBarcodeLookupLoading(false)
-
-    }
-
-  }
-
-  useEffect(() => {
-
-    if (!scannerOpen) return undefined
-
-    let scanner = null
-
-    let cancelled = false
-
-    let scannerStarted = false
-
-    const safelyStopAndClear = async () => {
-
-      if (!scanner) return
-
-      try {
-
-        if (scannerStarted && scanner.isScanning) {
-
-          await scanner.stop()
-
-        }
-
-      } catch (error) {
-
-        console.warn('Barcode scanner stop cleanup:', error)
-
-      }
-
-      try {
-
-        scanner.clear()
-
-      } catch (error) {
-
-        console.warn('Barcode scanner clear cleanup:', error)
-
-      }
-
-      scannerStarted = false
-
-    }
-
-    const startScanner = async () => {
-
-      try {
-
-        scanner = new Html5Qrcode('purchase-barcode-reader')
-
-        await scanner.start(
-
-          { facingMode: 'environment' },
-
-          { fps: 10, qrbox: { width: 250, height: 150 } },
-
-          async (decodedText) => {
-
-            if (cancelled) return
-
-            cancelled = true
-
-            await safelyStopAndClear()
-
-            setScannerOpen(false)
-
-            await lookupBarcode(decodedText)
-
-          },
-
-          () => {}
-
-        )
-
-        scannerStarted = true
-
-      } catch (error) {
-
-        console.error('Unable to start barcode scanner:', error)
-
-        const message = String(error?.message || error || '').toLowerCase()
-
-        if (
-
-          message.includes('secure') ||
-
-          message.includes('not supported') ||
-
-          message.includes('camera')
-
-        ) {
-
-          setBarcodeMessage(
-
-            'Camera access is blocked by this browser or connection. Open Home Needs using localhost on this computer, or use HTTPS for the network address. You can still enter the barcode manually.'
-
-          )
-
-        } else {
-
-          setBarcodeMessage(
-
-            'Camera could not start. Check camera permission or enter the barcode manually.'
-
-          )
-
-        }
-
-        setScannerOpen(false)
-
-        await safelyStopAndClear()
-
-      }
-
-    }
-
-    startScanner()
-
-    return () => {
-
-      cancelled = true
-
-      void safelyStopAndClear()
-
-    }
-
-  }, [scannerOpen])
-
 // -----------------------------------
 
   // FETCH PRODUCTS FROM PRODUCT MANAGEMENT
@@ -315,6 +139,34 @@ function PurchaseTracking({
     window.addEventListener('productsUpdated', refreshProducts)
 
     return () => window.removeEventListener('productsUpdated', refreshProducts)
+
+  }, [])
+
+  // Close the custom product menu when the user clicks outside it.
+
+  useEffect(() => {
+
+    const handleOutsideClick = (event) => {
+
+      if (productFieldRef.current && !productFieldRef.current.contains(event.target)) {
+
+        setProductDropdownOpen(false)
+
+      }
+
+    }
+
+    document.addEventListener('mousedown', handleOutsideClick)
+
+    document.addEventListener('touchstart', handleOutsideClick)
+
+    return () => {
+
+      document.removeEventListener('mousedown', handleOutsideClick)
+
+      document.removeEventListener('touchstart', handleOutsideClick)
+
+    }
 
   }, [])
 
@@ -423,12 +275,10 @@ function PurchaseTracking({
       setAmountPaid('')
 
       setPurchaseDate('')
+
       setExpiryDate('')
+
       setExpiredStockModal(null)
-
-      setBarcode('')
-
-      setBarcodeMessage('')
 
     }
 
@@ -674,6 +524,30 @@ function PurchaseTracking({
 
   }
 
+  const filteredProductSuggestions = useMemo(() => {
+
+    const query = productName.trim().toLowerCase()
+
+    if (!query) return productSuggestions
+
+    return productSuggestions.filter((product) =>
+
+      product.name.toLowerCase().includes(query)
+
+    )
+
+  }, [productName, productSuggestions])
+
+  const selectProductSuggestion = (product) => {
+
+    setProductName(product.name)
+
+    setUnit(product.unit)
+
+    setProductDropdownOpen(false)
+
+  }
+
   // SAVE PURCHASE
 
   // -----------------------------------
@@ -692,11 +566,7 @@ function PurchaseTracking({
 
     ) {
 
-      alert(
-
-        'Please fill all purchase details'
-
-      )
+      showToast('Please fill all purchase details.', 'warning')
 
       return
 
@@ -722,11 +592,7 @@ function PurchaseTracking({
 
     ) {
 
-      alert(
-
-        'Enter a valid quantity and amount'
-
-      )
+      showToast('Enter a valid quantity and amount.', 'warning')
 
       return
 
@@ -753,14 +619,14 @@ function PurchaseTracking({
       purchaseDate,
 
       // Expiry date is optional; send null when the field is left blank.
+
       expiryDate: expiryDate || null,
 
       // The second request must tell Flask that the user confirmed discard.
+
       confirm_discard_expired: confirmDiscardExpired,
 
       purchase_type: purchaseType,
-
-      barcode: barcode.trim() || null
 
     }
 
@@ -799,15 +665,23 @@ function PurchaseTracking({
         await response.json()
 
       if (
+
         response.status === 409 &&
+
         data.code === 'EXPIRED_STOCK_CONFIRMATION_REQUIRED'
+
       ) {
+
         setExpiredStockModal(data)
+
         return
+
       }
 
       if (!response.ok) {
+
         throw new Error(data.message || 'Failed to save purchase')
+
       }
 
       setExpiredStockModal(null)
@@ -862,11 +736,7 @@ function PurchaseTracking({
 
       }
 
-      alert(
-
-        'Purchase saved successfully! Product stock has been updated.'
-
-      )
+setShowPurchaseConfirm(false)
 
       setProductName('')
 
@@ -877,9 +747,11 @@ function PurchaseTracking({
       setAmountPaid('')
 
       setPurchaseDate('')
+
       setExpiryDate('')
 
       setPurchaseType('regular')
+      showToast('Purchase saved successfully.', 'success')
 
     } catch (error) {
 
@@ -891,13 +763,7 @@ function PurchaseTracking({
 
       )
 
-      alert(
-
-        error.message ||
-
-        'Unable to connect to backend'
-
-      )
+      showToast(error.message || 'Unable to connect to backend.', 'error')
 
     } finally {
 
@@ -985,11 +851,7 @@ function PurchaseTracking({
 
     ) {
 
-      alert(
-
-        `No purchases available for ${monthData?.monthName || 'this month'}.`
-
-      )
+      showToast(`No purchases available for ${monthData?.monthName || 'this month'}.`, 'info')
 
       return
 
@@ -1010,25 +872,165 @@ function PurchaseTracking({
   return (
 
     <div className="purchase-tracking">
+      {toast && createPortal(
+        <div className={`purchase-toast purchase-toast-${toast.type}`} role="status" aria-live="polite">
+          <span className="purchase-toast-indicator" aria-hidden="true" />
+          <span className="purchase-toast-message">{toast.message}</span>
+          <button
+            type="button"
+            className="purchase-toast-close"
+            aria-label="Dismiss notification"
+            onClick={() => {
+              if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+              toastTimerRef.current = null
+              setToast(null)
+            }}
+          >
+            ×
+          </button>
+        </div>,
+        document.body
+      )}
+
+
       {expiredStockModal && (
+
         <div className="expired-purchase-overlay" role="presentation">
+
           <div className="expired-purchase-modal" role="dialog" aria-modal="true" aria-labelledby="expired-purchase-title">
+
             <div className="expired-purchase-icon">⚠️</div>
+
             <h2 id="expired-purchase-title">Expired Stock Found</h2>
+
             <p><strong>{expiredStockModal.product_name}</strong> has{' '}
+
               {Number(expiredStockModal.quantity).toLocaleString('en-IN')} {expiredStockModal.unit} remaining.</p>
+
             <p className="expired-purchase-date">Expiry date: {expiredStockModal.expiry_date}</p>
+
             <p>Discard this expired stock before adding the new purchase? The discarded quantity will be recorded in Expiry Tracking history, and your new purchase will be added as fresh stock.</p>
+
             <div className="expired-purchase-actions">
+
               <button type="button" className="expired-purchase-cancel"
+
                 onClick={() => setExpiredStockModal(null)} disabled={loading}>Cancel</button>
+
               <button type="button" className="expired-purchase-confirm"
+
                 onClick={() => handleSave(true)} disabled={loading}>
+
                 {loading ? 'Processing...' : 'Discard & Continue'}
+
               </button>
+
             </div>
+
           </div>
+
         </div>
+
+      )}
+
+      {showPurchaseConfirm && (
+
+        <div className="purchase-confirm-overlay" role="presentation">
+
+          <div
+
+            className="purchase-confirm-modal"
+
+            role="dialog"
+
+            aria-modal="true"
+
+            aria-labelledby="purchase-confirm-title"
+
+          >
+
+            <div className="purchase-confirm-icon">🛒</div>
+
+            <h2 id="purchase-confirm-title">Confirm Purchase</h2>
+
+            <p>Please confirm the purchase details before saving.</p>
+
+            <div className="purchase-confirm-summary">
+
+              <div>
+
+                <span>Product</span>
+
+                <strong>{productName.trim() || '—'}</strong>
+
+              </div>
+
+              <div>
+
+                <span>Quantity</span>
+
+                <strong>{quantity || '—'} {unit}</strong>
+
+              </div>
+
+              <div>
+
+                <span>Amount</span>
+
+                <strong>₹{amountPaid === '' ? '—' : Number(amountPaid).toFixed(2)}</strong>
+
+              </div>
+
+              <div>
+
+                <span>Purchase Date</span>
+
+                <strong>{purchaseDate || '—'}</strong>
+
+              </div>
+
+            </div>
+
+            <div className="purchase-confirm-actions">
+
+              <button
+
+                type="button"
+
+                className="purchase-confirm-cancel"
+
+                onClick={() => setShowPurchaseConfirm(false)}
+
+                disabled={loading}
+
+              >
+
+                Cancel
+
+              </button>
+
+              <button
+
+                type="button"
+
+                className="purchase-confirm-save"
+
+                onClick={() => handleSave(false)}
+
+                disabled={loading}
+
+              >
+
+                {loading ? 'Saving...' : 'Confirm & Save'}
+
+              </button>
+
+            </div>
+
+          </div>
+
+        </div>
+
       )}
 
       <div className="page-title">
@@ -1049,145 +1051,137 @@ function PurchaseTracking({
 
       <div className="purchase-form">
 
-      <div className="purchase-barcode-section">
+<div className="form-group purchase-product-field" ref={productFieldRef}>
 
-        <div className="purchase-barcode-copy">
+          <label htmlFor="purchase-product-name">Product Name</label>
 
-          <strong>Quick add with barcode</strong>
+          <div className="purchase-product-input-wrap">
 
-          <span>Scan a product package to look for it in your saved products.</span>
+            <input
 
-        </div>
+              id="purchase-product-name"
 
-        <button
+              type="text"
 
-          type="button"
+              autoComplete="off"
 
-          className="purchase-scan-button"
+              role="combobox"
 
-          onClick={() => {
+              aria-autocomplete="list"
 
-            setBarcodeMessage('')
+              aria-expanded={productDropdownOpen}
 
-            setScannerOpen((open) => !open)
+              aria-controls="purchase-product-options"
 
-          }}
+              placeholder="Search your saved products..."
 
-        >
+              value={productName}
 
-          {scannerOpen ? '✕ Close Scanner' : '▦ Scan Barcode'}
+              onFocus={() => setProductDropdownOpen(true)}
 
-        </button>
+              onChange={(event) => {
 
-      </div>
+                handleProductNameChange(event.target.value)
 
-      {scannerOpen && (
+                setProductDropdownOpen(true)
 
-        <div className="purchase-scanner-panel">
+              }}
 
-          <div id="purchase-barcode-reader" />
+              onKeyDown={(event) => {
 
-          <p>Point your camera at the product barcode.</p>
+                if (event.key === 'Escape') setProductDropdownOpen(false)
 
-        </div>
+                if (event.key === 'Enter' && filteredProductSuggestions.length === 1) {
 
-      )}
+                  event.preventDefault()
 
-      <div className="purchase-barcode-manual">
+                  selectProductSuggestion(filteredProductSuggestions[0])
 
-        <label htmlFor="purchase-barcode-input">Barcode number (optional)</label>
+                }
 
-        <div className="purchase-barcode-input-row">
+              }}
 
-          <input
+            />
 
-            id="purchase-barcode-input"
+            {productDropdownOpen && (
 
-            type="text"
+              <div className="purchase-product-dropdown" id="purchase-product-options" role="listbox">
 
-            inputMode="numeric"
+                {filteredProductSuggestions.length > 0 ? (
 
-            placeholder="Scan or enter barcode number"
+                  <>
 
-            value={barcode}
+                    <div className="purchase-product-dropdown-heading">
 
-            onChange={(event) => setBarcode(event.target.value)}
+                      {productName.trim() ? 'Matching saved products' : 'Your saved products'}
 
-          />
+                    </div>
 
-          <button
+                    {filteredProductSuggestions.slice(0, 50).map((product) => (
 
-            type="button"
+                      <button
 
-            className="purchase-lookup-button"
+                        type="button"
 
-            disabled={!barcode.trim() || barcodeLookupLoading}
+                        className="purchase-product-option"
 
-            onClick={() => lookupBarcode(barcode)}
+                        key={product.id ?? product.name}
 
-          >
+                        role="option"
 
-            {barcodeLookupLoading ? 'Checking…' : 'Find Product'}
+                        aria-selected={product.name.toLowerCase() === productName.trim().toLowerCase()}
 
-          </button>
+                        onMouseDown={(event) => event.preventDefault()}
 
-        </div>
+                        onClick={() => selectProductSuggestion(product)}
 
-        {barcodeMessage && (
+                      >
 
-          <p className={`purchase-barcode-message ${
+                        <span className="purchase-product-option-icon" aria-hidden="true">▦</span>
 
-            barcodeMessage.toLowerCase().includes('not found') ||
+                        <span className="purchase-product-option-name">{product.name}</span>
 
-            barcodeMessage.toLowerCase().includes('could not')
+                        <span className="purchase-product-option-unit">{product.unit}</span>
 
-              ? 'is-warning'
+                      </button>
 
-              : 'is-info'
+                    ))}
 
-          }`} role="status">
+                    {filteredProductSuggestions.length > 50 && (
 
-            {barcodeMessage}
+                      <div className="purchase-product-dropdown-footer">
 
-          </p>
+                        Keep typing to narrow down the list.
 
-        )}
+                      </div>
 
-      </div>
+                    )}
 
-<div className="form-group">
+                  </>
 
-          <label>
+                ) : (
 
-            Product Name
+                  <div className="purchase-product-empty">
 
-          </label>
+                    <strong>No matching saved product</strong>
 
-          <input
+                    <span>You can still enter a product name manually.</span>
 
-            type="text"
+                  </div>
 
-            list="purchase-product-suggestions"
+                )}
 
-            autoComplete="off"
+              </div>
 
-            placeholder="Search or enter product name"
+            )}
 
-            value={productName}
+          </div>
 
-            onChange={(e) => handleProductNameChange(e.target.value)}
+          <small className="purchase-product-hint">
 
-          />
+            Suggestions are taken from your Product Management.
 
-          <datalist id="purchase-product-suggestions">
-
-            {productSuggestions.map((product) => (
-
-              <option key={product.id ?? product.name} value={product.name} />
-
-            ))}
-
-          </datalist>
+          </small>
 
         </div>
 
@@ -1235,35 +1229,7 @@ function PurchaseTracking({
 
             </label>
 
-            <select
-
-              value={unit}
-
-              onChange={(e) =>
-
-                setUnit(
-
-                  e.target.value
-
-                )
-
-              }
-
-            >
-
-              <option>Kg</option>
-
-              <option>Gram</option>
-
-              <option>Litre</option>
-
-              <option>Packet</option>
-
-              <option>Piece</option>
-
-              <option>Bottle</option>
-
-            </select>
+            <CustomUnitDropdown value={unit} onChange={setUnit} />
 
           </div>
 
@@ -1305,44 +1271,44 @@ function PurchaseTracking({
 
           </div>
 
-          <div className="form-group">
+          <div className="form-group purchase-date-group">
 
-            <label>
+            <label>Purchase Date</label>
 
-              Purchase Date
-
-            </label>
-
-            <input
-
-              type="date"
+            <HomyCareDatePicker
 
               value={purchaseDate}
 
-              onChange={(e) =>
+              onChange={setPurchaseDate}
 
-                setPurchaseDate(
-
-                  e.target.value
-
-                )
-
-              }
+              placeholder="Select purchase date"
 
             />
 
           </div>
-          <div className="form-group  expiry-date-group" >
+
+          <div className="form-group expiry-date-group">
+
             <label>
+
               Expiry Date <span className="optional-field-label">(Optional)</span>
+
             </label>
-            <input
-              type="date"
+
+            <HomyCareDatePicker
+
               value={expiryDate}
+
+              onChange={setExpiryDate}
+
               min={purchaseDate || undefined}
-              onChange={(e) => setExpiryDate(e.target.value)}
+
+              placeholder="Select expiry date"
+
+              allowClear
+
             />
-            
+
           </div>
 
         </div>
@@ -1432,9 +1398,13 @@ function PurchaseTracking({
         </div>
 
         <button
+
           className="purchase-save-button"
-          onClick={() => handleSave(false)}
+
+          onClick={() => setShowPurchaseConfirm(true)}
+
           disabled={loading}
+
         >
 
           {loading
@@ -1467,51 +1437,57 @@ function PurchaseTracking({
 
         <div className="year-selector">
 
-          <label>
+          <label>Year</label>
 
-            Year
+          <details className="year-dropdown">
 
-          </label>
+            <summary className="year-dropdown-trigger">
 
-          <select
+              <span>{selectedYear}</span>
 
-            value={selectedYear}
+              <span className="year-dropdown-chevron">⌄</span>
 
-            onChange={(e) => {
+            </summary>
 
-              setSelectedYear(
+            <div className="year-dropdown-menu">
 
-                Number(e.target.value)
+              {availableYears.map((year) => (
 
-              )
-
-              setSelectedMonth(null)
-
-            }}
-
-          >
-
-            {availableYears.map(
-
-              (year) => (
-
-                <option
+                <button
 
                   key={year}
 
-                  value={year}
+                  type="button"
+
+                  className={`year-dropdown-option ${
+
+                    Number(selectedYear) === Number(year) ? 'is-selected' : ''
+
+                  }`}
+
+                  onClick={(e) => {
+
+                    setSelectedYear(Number(year));
+
+                    setSelectedMonth(null);
+
+                    e.currentTarget.closest('details').open = false;
+
+                  }}
 
                 >
 
-                  {year}
+                  <span>{year}</span>
 
-                </option>
+                  {Number(selectedYear) === Number(year) && <span>✓</span>}
 
-              )
+                </button>
 
-            )}
+              ))}
 
-          </select>
+            </div>
+
+          </details>
 
         </div>
 
@@ -1717,7 +1693,7 @@ function PurchaseTracking({
 
       ) : (
 
-        /* MONTH DETAILS */
+        /* MONTH DETAILS \*/
 
         <div className="month-details">
 
@@ -2103,269 +2079,45 @@ function getDateParts(date) {
 
 // -----------------------------------
 
-function createPurchasePDF(
+function createPurchasePDF(monthName, year, monthPurchases) {
 
-  monthName,
+  const groupedProducts = groupPurchases(monthPurchases)
 
-  year,
+  const totalSpent = monthPurchases.reduce(
 
-  monthPurchases
+    (total, purchase) => total + Number(purchase.total_price || 0),
 
-) {
-
-  const groupedProducts =
-
-    groupPurchases(
-
-      monthPurchases
-
-    )
-
-  const totalSpent =
-
-    monthPurchases.reduce(
-
-      (total, purchase) =>
-
-        total +
-
-        Number(
-
-          purchase.total_price || 0
-
-        ),
-
-      0
-
-    )
-
-  const lines = []
-
-  lines.push(
-
-    'HOME NEEDS'
+    0
 
   )
 
-  lines.push(
+  const reportData = {
 
-    `${monthName} ${year} - PURCHASE REPORT`
+    monthName,
 
-  )
+    year,
 
-  lines.push(
+    purchaseCount: monthPurchases.length,
 
-    ''
+    totalSpent,
 
-  )
+    groupedProducts,
 
-  lines.push(
+    purchases: monthPurchases
 
-    `Purchase Records: ${monthPurchases.length}`
+  }
 
-  )
+  const pdfBytes = buildPurchaseReportPDF(reportData)
 
-  lines.push(
+  const blob = new Blob([pdfBytes], { type: 'application/pdf' })
 
-    `Total Spent: Rs. ${totalSpent.toFixed(2)}`
+  const url = URL.createObjectURL(blob)
 
-  )
-
-  lines.push(
-
-    ''
-
-  )
-
-  lines.push(
-
-    'PRODUCT SUMMARY'
-
-  )
-
-  lines.push(
-
-    '----------------------------------------------'
-
-  )
-
-  lines.push(
-
-    'Product                    Quantity    Amount'
-
-  )
-
-  lines.push(
-
-    '----------------------------------------------'
-
-  )
-
-  groupedProducts.forEach(
-
-    (product) => {
-
-      lines.push(
-
-        fitText(
-
-          product.productName,
-
-          24
-
-        ) +
-
-        padLeft(
-
-          formatQuantity(
-
-            product.totalQuantity
-
-          ) +
-
-          ' ' +
-
-          product.unit,
-
-          12
-
-        ) +
-
-        padLeft(
-
-          `Rs.${product.totalAmount.toFixed(2)}`,
-
-          14
-
-        )
-
-      )
-
-    }
-
-  )
-
-  lines.push(
-
-    '----------------------------------------------'
-
-  )
-
-  lines.push(
-
-    ''
-
-  )
-
-  lines.push(
-
-    'PURCHASE DETAILS'
-
-  )
-
-  lines.push(
-
-    '----------------------------------------------'
-
-  )
-
-  lines.push(
-
-    'Date         Product             Qty      Amount'
-
-  )
-
-  lines.push(
-
-    '----------------------------------------------'
-
-  )
-
-  monthPurchases.forEach(
-
-    (purchase) => {
-
-      const parts =
-
-        getDateParts(
-
-          purchase.purchase_date
-
-        )
-
-      const dateText =
-
-        parts.year
-
-          ? `${String(parts.day).padStart(2, '0')}/${String(parts.month + 1).padStart(2, '0')}/${parts.year}`
-
-          : '-'
-
-      lines.push(
-
-        `${dateText}   ` +
-
-        `${fitText(purchase.product_name || 'Product', 18)} ` +
-
-        `${padLeft(formatQuantity(Number(purchase.quantity || 0)) + ' ' + (purchase.unit || ''), 9)} ` +
-
-        `${padLeft('Rs.' + Number(purchase.total_price || 0).toFixed(2), 11)}`
-
-      )
-
-    }
-
-  )
-
-  lines.push(
-
-    '----------------------------------------------'
-
-  )
-
-  lines.push(
-
-    ''
-
-  )
-
-  lines.push(
-
-    'Generated by Home Needs'
-
-  )
-
-  const pdfBytes =
-
-    buildSimplePDF(lines)
-
-  const blob =
-
-    new Blob(
-
-      [pdfBytes],
-
-      {
-
-        type: 'application/pdf'
-
-      }
-
-    )
-
-  const url =
-
-    URL.createObjectURL(blob)
-
-  const link =
-
-    document.createElement('a')
+  const link = document.createElement('a')
 
   link.href = url
 
-  link.download =
-
-    `Home_Needs_${monthName}_${year}.pdf`
+  link.download = `HomyCare_${monthName}_${year}_Purchase_Report.pdf`
 
   document.body.appendChild(link)
 
@@ -2373,21 +2125,9 @@ function createPurchasePDF(
 
   link.remove()
 
-  setTimeout(
-
-    () => URL.revokeObjectURL(url),
-
-    1000
-
-  )
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 
 }
-
-// -----------------------------------
-
-// GROUP SAME PRODUCT + SAME UNIT
-
-// -----------------------------------
 
 function groupPurchases(
 
@@ -2421,9 +2161,7 @@ function groupPurchases(
 
         ).trim()
 
-      const key =
-
-        `${productName.toLowerCase()}_${unit.toLowerCase()}`
+      const key = `${productName.toLowerCase()}_${unit.toLowerCase()}`
 
       const quantity =
 
@@ -2503,245 +2241,351 @@ function groupPurchases(
 
 }
 
+// HOMYCARE BRANDED PDF REPORT BUILDER
+
+// Creates a styled, multi-page PDF without an extra npm package.
+
 // -----------------------------------
 
-// SIMPLE PDF WRITER
+function buildPurchaseReportPDF(report) {
 
-// -----------------------------------
+  const PAGE_WIDTH = 595
 
-function buildSimplePDF(lines) {
+  const PAGE_HEIGHT = 842
 
-  const pageWidth = 595
+  const GREEN = [0.08, 0.48, 0.29]
 
-  const pageHeight = 842
+  const DARK_GREEN = [0.06, 0.30, 0.20]
 
-  const marginLeft = 40
+  const LIGHT_GREEN = [0.91, 0.97, 0.93]
 
-  const startY = 800
+  const ORANGE = [0.96, 0.57, 0.18]
 
-  const lineHeight = 15
+  const TEXT = [0.16, 0.22, 0.18]
 
-  const maxLinesPerPage = 49
+  const MUTED = [0.39, 0.47, 0.42]
+
+  const BORDER = [0.84, 0.90, 0.86]
 
   const pages = []
 
-  for (
+  let commands = []
 
-    let i = 0;
+  let y = 0
 
-    i < lines.length;
+  const color = (value) => value.map((part) => Number(part).toFixed(3)).join(' ')
 
-    i += maxLinesPerPage
+  const addText = (x, topY, value, size = 9, fill = TEXT, bold = false) => {
 
-  ) {
+    const font = bold ? 'F2' : 'F1'
 
-    pages.push(
+    commands.push(`BT /${font} ${size} Tf ${color(fill)} rg 1 0 0 1 ${x} ${topY} Tm (${escapePDFText(value)}) Tj ET`)
 
-      lines.slice(
+  }
 
-        i,
+  const addRect = (x, bottomY, width, height, fill, stroke = null) => {
 
-        i + maxLinesPerPage
+    let command = `${color(fill)} rg ${x} ${bottomY} ${width} ${height} re f`
 
-      )
+    if (stroke) command += ` ${color(stroke)} RG 0.7 w ${x} ${bottomY} ${width} ${height} re S`
+
+    commands.push(command)
+
+  }
+
+  const addLine = (x1, y1, x2, y2, stroke = BORDER, thickness = 0.7) => {
+
+    commands.push(`${color(stroke)} RG ${thickness} w ${x1} ${y1} m ${x2} ${y2} l S`)
+
+  }
+
+  const addFooter = (pageCommands, pageNumber) => {
+
+    pageCommands.push(`q ${color(BORDER)} RG 0.6 w 40 42 m 555 42 l S Q`)
+
+    pageCommands.push(`BT /F1 8 Tf ${color(MUTED)} rg 1 0 0 1 40 25 Tm (HomyCare - Smart Household Management) Tj ET`)
+
+    pageCommands.push(`BT /F1 8 Tf ${color(MUTED)} rg 1 0 0 1 505 25 Tm (${pageNumber}) Tj ET`)
+
+  }
+
+  const beginPage = (firstPage = false) => {
+
+    if (commands.length) pages.push(commands)
+
+    commands = []
+
+    if (firstPage) {
+
+      addRect(0, 724, PAGE_WIDTH, 118, GREEN)
+
+      addRect(40, 744, 5, 72, ORANGE)
+
+      addText(58, 805, 'HomyCare', 25, [1, 1, 1], true)
+
+      addText(59, 786, 'SMART HOUSEHOLD MANAGEMENT', 8, [0.88, 0.96, 0.90], true)
+
+      addText(58, 756, `${report.monthName} ${report.year}  |  PURCHASE REPORT`, 12, [1, 1, 1], true)
+
+      y = 695
+
+    } else {
+
+      addRect(0, 780, PAGE_WIDTH, 62, GREEN)
+
+      addRect(40, 794, 4, 34, ORANGE)
+
+      addText(55, 817, 'HomyCare', 17, [1, 1, 1], true)
+
+      addText(55, 798, `${report.monthName} ${report.year} - PURCHASE REPORT`, 9, [1, 1, 1])
+
+      y = 752
+
+    }
+
+  }
+
+  const ensureSpace = (height) => {
+
+    if (y - height < 62) beginPage(false)
+
+  }
+
+  const sectionTitle = (title) => {
+
+    ensureSpace(32)
+
+    addText(40, y, title.toUpperCase(), 11, DARK_GREEN, true)
+
+    addRect(40, y - 7, 34, 2, ORANGE)
+
+    y -= 27
+
+  }
+
+  const drawHeader = (columns) => {
+
+    addRect(40, y - 20, 515, 24, LIGHT_GREEN)
+
+    columns.forEach((column) => addText(column.x, y - 12, column.label, 8, DARK_GREEN, true))
+
+    y -= 24
+
+  }
+
+  const drawRow = (values, columns, rowIndex) => {
+
+    ensureSpace(22)
+
+    if (rowIndex % 2 === 1) addRect(40, y - 19, 515, 20, [0.975, 0.988, 0.978])
+
+    values.forEach((value, index) => addText(columns[index].x, y - 12, String(value), 8, TEXT))
+
+    addLine(40, y - 20, 555, y - 20, BORDER, 0.45)
+
+    y -= 20
+
+  }
+
+  beginPage(true)
+
+  // Purchase summary cards
+
+  addRect(40, y - 58, 248, 50, LIGHT_GREEN, BORDER)
+
+  addRect(307, y - 58, 248, 50, [1, 0.97, 0.92], [0.96, 0.86, 0.72])
+
+  addText(54, y - 27, 'PURCHASE RECORDS', 8, MUTED, true)
+
+  addText(54, y - 48, String(report.purchaseCount), 17, DARK_GREEN, true)
+
+  addText(321, y - 27, 'TOTAL SPENT', 8, MUTED, true)
+
+  addText(321, y - 48, `Rs. ${Number(report.totalSpent).toFixed(2)}`, 16, GREEN, true)
+
+  y -= 82
+
+  sectionTitle('Product Summary')
+
+  const productColumns = [
+
+    { label: 'PRODUCT', x: 50 },
+
+    { label: 'TOTAL QUANTITY', x: 340 },
+
+    { label: 'AMOUNT', x: 475 }
+
+  ]
+
+  drawHeader(productColumns)
+
+  report.groupedProducts.forEach((product, index) => {
+
+    if (y - 22 < 62) {
+
+      beginPage(false)
+
+      sectionTitle('Product Summary (Continued)')
+
+      drawHeader(productColumns)
+
+    }
+
+    const name = String(product.productName || 'Product')
+
+    const shortName = name.length > 42 ? `${name.slice(0, 39)}...` : name
+
+    drawRow(
+
+      [shortName, `${formatQuantity(product.totalQuantity)} ${product.unit || ''}`.trim(), `Rs. ${Number(product.totalAmount || 0).toFixed(2)}`],
+
+      productColumns,
+
+      index
 
     )
 
-  }
+  })
 
-  if (pages.length === 0) {
+  y -= 20
 
-    pages.push([])
+  sectionTitle('Purchase Details')
 
-  }
+  const detailColumns = [
+
+    { label: 'DATE', x: 50 },
+
+    { label: 'PRODUCT', x: 130 },
+
+    { label: 'QUANTITY', x: 365 },
+
+    { label: 'AMOUNT', x: 475 }
+
+  ]
+
+  drawHeader(detailColumns)
+
+  report.purchases.forEach((purchase, index) => {
+
+    if (y - 22 < 62) {
+
+      beginPage(false)
+
+      sectionTitle('Purchase Details (Continued)')
+
+      drawHeader(detailColumns)
+
+    }
+
+    const parts = getDateParts(purchase.purchase_date)
+
+    const dateText = parts.year
+
+      ? `${String(parts.day).padStart(2, '0')}/${String(parts.month + 1).padStart(2, '0')}/${parts.year}`
+
+      : '-'
+
+    const name = String(purchase.product_name || 'Product')
+
+    const shortName = name.length > 34 ? `${name.slice(0, 31)}...` : name
+
+    drawRow(
+
+      [dateText, shortName, `${formatQuantity(Number(purchase.quantity || 0))} ${purchase.unit || ''}`.trim(), `Rs. ${Number(purchase.total_price || 0).toFixed(2)}`],
+
+      detailColumns,
+
+      index
+
+    )
+
+  })
+
+  y -= 12
+
+  if (y - 44 < 62) beginPage(false)
+
+  addRect(340, y - 38, 215, 34, LIGHT_GREEN, BORDER)
+
+  addText(352, y - 17, 'TOTAL AMOUNT', 8, DARK_GREEN, true)
+
+  addText(452, y - 29, `Rs. ${Number(report.totalSpent).toFixed(2)}`, 11, GREEN, true)
+
+  pages.push(commands)
+
+  pages.forEach((pageCommands, index) => addFooter(pageCommands, index + 1))
+
+  // Assemble the PDF object tree.
 
   const objects = []
 
-  objects.push(
+  objects.push('<< /Type /Catalog /Pages 2 0 R >>')
 
-    '<< /Type /Catalog /Pages 2 0 R >>'
+  const pageObjectStart = 3
 
-  )
+  const regularFontObject = pageObjectStart + pages.length * 2
 
-  const pageObjectNumber =
+  const boldFontObject = regularFontObject + 1
 
-    3
+  const pageRefs = pages.map((_, index) => `${pageObjectStart + index * 2} 0 R`).join(' ')
 
-  const fontObjectNumber =
+  objects.push(`<< /Type /Pages /Kids [${pageRefs}] /Count ${pages.length} >>`)
 
-    pageObjectNumber +
+  pages.forEach((pageCommands, index) => {
 
-    pages.length
+    const pageObject = pageObjectStart + index * 2
 
- const pageReferences = pages
+    const contentObject = pageObject + 1
 
-  .map((_, index) => `${pageObjectNumber + index} 0 R`)
+    const stream = pageCommands.join('\n')
 
-  .join(' ');
+    objects[pageObject - 1] =
 
-  objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}] ` +
 
-    `<< /Type /Pages /Kids [${pageReferences}] /Count ${pages.length} >>`
+      `/Resources << /Font << /F1 ${regularFontObject} 0 R /F2 ${boldFontObject} 0 R >> >> ` +
 
-  )
+      `/Contents ${contentObject} 0 R >>`
 
-  pages.forEach(
+    objects[contentObject - 1] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`
 
-    (pageLines, pageIndex) => {
+  })
 
-      const contentObjectNumber =
+  objects[regularFontObject - 1] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
 
-        pageObjectNumber +
+  objects[boldFontObject - 1] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'
 
-        pages.length +
-
-        1 +
-
-        pageIndex
-
-      const pageNumber =
-
-        pageObjectNumber +
-
-        pageIndex
-
-      let stream =
-
-        'BT\n'
-
-      stream +=
-
-        '/F1 10 Tf\n'
-
-      stream +=
-
-        `${marginLeft} ${startY} Td\n`
-
-      pageLines.forEach(
-
-        (line, index) => {
-
-          const safeLine =
-
-            escapePDFText(
-
-              line
-
-            )
-
-          if (index > 0) {
-
-            stream +=
-
-              `0 -${lineHeight} Td\n`
-
-          }
-
-          stream +=
-
-            `(${safeLine}) Tj\n`
-
-        }
-
-      )
-
-      stream +=
-
-        'ET'
-
-      objects[contentObjectNumber - 1] =
-
-        `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`
-
-      objects[pageNumber - 1] =
-
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /Font << /F1 ${fontObjectNumber} 0 R >> >> /Contents ${contentObjectNumber} 0 R >>`
-
-    }
-
-  )
-
-  objects[fontObjectNumber - 1] =
-
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
-
-  let pdf =
-
-    '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'
+  let pdf = '%PDF-1.4\n'
 
   const offsets = [0]
 
-  objects.forEach(
+  objects.forEach((object, index) => {
 
-    (object, index) => {
+    offsets.push(pdf.length)
 
-      offsets.push(
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`
 
-        pdf.length
+  })
 
-      )
+  const xrefPosition = pdf.length
 
-      pdf +=
+  pdf += `xref\n0 ${objects.length + 1}\n`
 
-        `${index + 1} 0 obj\n`
+  pdf += '0000000000 65535 f \n'
 
-      pdf +=
+  for (let index = 1; index <= objects.length; index += 1) {
 
-        `${object}\n`
-
-      pdf +=
-
-        'endobj\n'
-
-    }
-
-  )
-
-  const xrefPosition =
-
-    pdf.length
-
-  pdf +=
-
-    `xref\n0 ${objects.length + 1}\n`
-
-  pdf +=
-
-    '0000000000 65535 f \n'
-
-  for (
-
-    let i = 1;
-
-    i <= objects.length;
-
-    i++
-
-  ) {
-
-    pdf +=
-
-      `${String(offsets[i]).padStart(10, '0')} 00000 n \n`
+    pdf += `${String(offsets[index]).padStart(10, '0')} 00000 n \n`
 
   }
 
-  pdf +=
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n`
 
-    `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n`
+  pdf += `startxref\n${xrefPosition}\n%%EOF`
 
-  pdf +=
-
-    `startxref\n${xrefPosition}\n%%EOF`
-
-  return new TextEncoder().encode(
-
-    pdf
-
-  )
+  return new TextEncoder().encode(pdf)
 
 }
-
-// -----------------------------------
 
 // PDF TEXT HELPERS
 
@@ -2754,6 +2598,7 @@ function escapePDFText(text) {
     .replace(/\)/g, '\\)')
     .replace(/[^\x20-\x7E]/g, '?')
 }
+
 
 function fitText(
 
@@ -2821,7 +2666,461 @@ function formatQuantity(quantity) {
 
   if (Number.isInteger(number)) return String(number)
 
-  return number.toFixed(2).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
+  return number.toFixed(2).replace(/\.?0+$/, '')
+
+}
+
+function HomyCareDatePicker({ value, onChange, min, placeholder, allowClear = false }) {
+
+  const [open, setOpen] = useState(false)
+
+  const [viewDate, setViewDate] = useState(() => parseDateValue(value) || new Date())
+
+  const pickerRef = useRef(null)
+
+  useEffect(() => {
+
+    if (value) {
+
+      const parsed = parseDateValue(value)
+
+      if (parsed) setViewDate(parsed)
+
+    }
+
+  }, [value])
+
+  useEffect(() => {
+
+    if (!open) return undefined
+
+    const handleOutsideClick = (event) => {
+
+      if (pickerRef.current && !pickerRef.current.contains(event.target)) setOpen(false)
+
+    }
+
+    const handleEscape = (event) => {
+
+      if (event.key === 'Escape') setOpen(false)
+
+    }
+
+    document.addEventListener('mousedown', handleOutsideClick)
+
+    document.addEventListener('touchstart', handleOutsideClick)
+
+    document.addEventListener('keydown', handleEscape)
+
+    return () => {
+
+      document.removeEventListener('mousedown', handleOutsideClick)
+
+      document.removeEventListener('touchstart', handleOutsideClick)
+
+      document.removeEventListener('keydown', handleEscape)
+
+    }
+
+  }, [open])
+
+  const year = viewDate.getFullYear()
+
+  const month = viewDate.getMonth()
+
+  const firstDay = new Date(year, month, 1).getDay()
+
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+
+  const calendarCells = Array.from({ length: 42 }, (_, index) => {
+
+    const day = index - firstDay + 1
+
+    if (day < 1 || day > daysInMonth) return null
+
+    return new Date(year, month, day)
+
+  })
+
+  const minDate = min ? parseDateValue(min) : null
+
+  const selectedDate = value ? parseDateValue(value) : null
+
+  const today = new Date()
+
+  today.setHours(0, 0, 0, 0)
+
+  const formatValue = (date) => {
+
+    const y = date.getFullYear()
+
+    const m = String(date.getMonth() + 1).padStart(2, '0')
+
+    const d = String(date.getDate()).padStart(2, '0')
+
+    return `${y}-${m}-${d}`
+
+  }
+
+  const isSameDay = (a, b) => Boolean(a && b &&
+
+    a.getFullYear() === b.getFullYear() &&
+
+    a.getMonth() === b.getMonth() &&
+
+    a.getDate() === b.getDate())
+
+  const isDisabled = (date) => Boolean(minDate && date < minDate)
+
+  const moveMonth = (amount) => setViewDate(new Date(year, month + amount, 1))
+
+  const chooseDate = (date) => {
+
+    if (isDisabled(date)) return
+
+    onChange(formatValue(date))
+
+    setOpen(false)
+
+  }
+
+  return (
+
+    <div className="homy-date-picker" ref={pickerRef}>
+
+      <button
+
+        type="button"
+
+        className={`homy-date-trigger${open ? ' is-open' : ''}${value ? ' has-value' : ''}`}
+
+        onClick={() => setOpen((current) => !current)}
+
+        aria-haspopup="dialog"
+
+        aria-expanded={open}
+
+      >
+
+        <span className={value ? '' : 'homy-date-placeholder'}>
+
+          {selectedDate
+
+            ? selectedDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+
+            : placeholder}
+
+        </span>
+
+        <span className="homy-date-trigger-icon" aria-hidden="true">▦</span>
+
+      </button>
+
+      {open && (
+
+        <div className="homy-calendar-popover" role="dialog" aria-label="Choose date">
+
+          <div className="homy-calendar-header">
+
+            <button type="button" className="homy-calendar-month-year" onClick={() => setViewDate(new Date(today.getFullYear(), today.getMonth(), 1))}>
+
+              <strong>{viewDate.toLocaleDateString('en-IN', { month: 'long' })}</strong>
+
+              <span>{year}</span>
+
+            </button>
+
+            <div className="homy-calendar-nav">
+
+              <button type="button" onClick={() => moveMonth(-1)} aria-label="Previous month">‹</button>
+
+              <button type="button" onClick={() => moveMonth(1)} aria-label="Next month">›</button>
+
+            </div>
+
+          </div>
+
+          <div className="homy-calendar-weekdays">
+
+            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
+
+              <span key={day}>{day}</span>
+
+            ))}
+
+          </div>
+
+          <div className="homy-calendar-days">
+
+            {calendarCells.map((date, index) => date ? (
+
+              <button
+
+                type="button"
+
+                key={formatValue(date)}
+
+                className={[
+
+                  'homy-calendar-day',
+
+                  isSameDay(date, selectedDate) ? 'is-selected' : '',
+
+                  isSameDay(date, today) ? 'is-today' : '',
+
+                  isDisabled(date) ? 'is-disabled' : ''
+
+                ].filter(Boolean).join(' ')}
+
+                disabled={isDisabled(date)}
+
+                onClick={() => chooseDate(date)}
+
+              >
+
+                {date.getDate()}
+
+              </button>
+
+            ) : <span key={`empty-${index}`} />)}
+
+          </div>
+
+          <div className="homy-calendar-footer">
+
+            {allowClear ? (
+
+              <button type="button" className="homy-calendar-text-action" onClick={() => { onChange(''); setOpen(false) }}>
+
+                Clear
+
+              </button>
+
+            ) : <span className="homy-calendar-footer-note">Choose a purchase date</span>}
+
+            <button type="button" className="homy-calendar-today" onClick={() => chooseDate(today)} disabled={isDisabled(today)}>
+
+              Today
+
+            </button>
+
+          </div>
+
+        </div>
+
+      )}
+
+    </div>
+
+  )
+
+}
+
+function CustomUnitDropdown({ value, onChange }) {
+
+  const [open, setOpen] = useState(false)
+
+  const [activeIndex, setActiveIndex] = useState(0)
+
+  const dropdownRef = useRef(null)
+
+  const options = ['Kg', 'Gram', 'Litre', 'Packet', 'Piece', 'Bottle']
+
+  useEffect(() => {
+
+    if (!open) return undefined
+
+    const handleOutsideClick = (event) => {
+
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+
+        setOpen(false)
+
+      }
+
+    }
+
+    const handleEscape = (event) => {
+
+      if (event.key === 'Escape') setOpen(false)
+
+    }
+
+    document.addEventListener('mousedown', handleOutsideClick)
+
+    document.addEventListener('touchstart', handleOutsideClick)
+
+    document.addEventListener('keydown', handleEscape)
+
+    return () => {
+
+      document.removeEventListener('mousedown', handleOutsideClick)
+
+      document.removeEventListener('touchstart', handleOutsideClick)
+
+      document.removeEventListener('keydown', handleEscape)
+
+    }
+
+  }, [open])
+
+  const chooseOption = (option) => {
+
+    onChange(option)
+
+    setOpen(false)
+
+  }
+
+  const handleKeyDown = (event) => {
+
+    if (event.key === 'ArrowDown') {
+
+      event.preventDefault()
+
+      if (!open) {
+
+        setOpen(true)
+
+        setActiveIndex(Math.max(0, options.indexOf(value)))
+
+      } else {
+
+        setActiveIndex((current) => (current + 1) % options.length)
+
+      }
+
+    } else if (event.key === 'ArrowUp') {
+
+      event.preventDefault()
+
+      if (!open) {
+
+        setOpen(true)
+
+        setActiveIndex(Math.max(0, options.indexOf(value)))
+
+      } else {
+
+        setActiveIndex((current) => (current - 1 + options.length) % options.length)
+
+      }
+
+    } else if (event.key === 'Enter' && open) {
+
+      event.preventDefault()
+
+      chooseOption(options[activeIndex])
+
+    } else if (event.key === ' ' && !open) {
+
+      event.preventDefault()
+
+      setActiveIndex(Math.max(0, options.indexOf(value)))
+
+      setOpen(true)
+
+    }
+
+  }
+
+  return (
+
+    <div className="homy-unit-select" ref={dropdownRef}>
+
+      <button
+
+        type="button"
+
+        className={`homy-unit-trigger${open ? ' is-open' : ''}`}
+
+        onClick={() => {
+
+          setActiveIndex(Math.max(0, options.indexOf(value)))
+
+          setOpen((current) => !current)
+
+        }}
+
+        onKeyDown={handleKeyDown}
+
+        aria-haspopup="listbox"
+
+        aria-expanded={open}
+
+        aria-label="Select unit"
+
+      >
+
+        <span>{value}</span>
+
+        <span className="homy-unit-chevron" aria-hidden="true">⌄</span>
+
+      </button>
+
+      {open && (
+
+        <div className="homy-unit-options" role="listbox" aria-label="Unit options">
+
+          {options.map((option, index) => (
+
+            <button
+
+              type="button"
+
+              key={option}
+
+              role="option"
+
+              aria-selected={value === option}
+
+              className={[
+
+                'homy-unit-option',
+
+                value === option ? 'is-selected' : '',
+
+                activeIndex === index ? 'is-active' : ''
+
+              ].filter(Boolean).join(' ')}
+
+              onMouseEnter={() => setActiveIndex(index)}
+
+              onClick={() => chooseOption(option)}
+
+            >
+
+              <span>{option}</span>
+
+              {value === option && <span className="homy-unit-check" aria-hidden="true">✓</span>}
+
+            </button>
+
+          ))}
+
+        </div>
+
+      )}
+
+    </div>
+
+  )
+
+}
+
+function parseDateValue(value) {
+
+  if (!value) return null
+
+  const parts = String(value).slice(0, 10).split('-').map(Number)
+
+  if (parts.length !== 3 || parts.some((part) => !Number.isFinite(part))) return null
+
+  const [year, month, day] = parts
+
+  if (!year || month < 1 || month > 12 || day < 1 || day > 31) return null
+
+  return new Date(year, month - 1, day)
 
 }
 

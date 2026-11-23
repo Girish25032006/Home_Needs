@@ -765,46 +765,6 @@
 }
 
 
-/* Barcode scanner controls for Purchase Tracking */
-.purchase-barcode-section {
-  display: flex; align-items: center; justify-content: space-between;
-  gap: 14px; padding: 15px; margin-bottom: 18px;
-  border: 1px solid #d8eadc; border-radius: 13px; background: #f5fbf5;
-}
-.purchase-barcode-copy { display: grid; gap: 5px; min-width: 0; }
-.purchase-barcode-copy strong { color: #145737; font-size: 14px; }
-.purchase-barcode-copy span { color: #6f8c7c; font-size: 12px; line-height: 1.45; }
-.purchase-scan-button, .purchase-lookup-button {
-  flex-shrink: 0; min-height: 42px; padding: 10px 14px; border: 0;
-  border-radius: 10px; background: #f39a36; color: #fff;
-  font-size: 12px; font-weight: 800; cursor: pointer;
-}
-.purchase-scanner-panel {
-  padding: 12px; margin: 0 0 16px; border: 1px solid #d9e9dc;
-  border-radius: 12px; background: #fff;
-}
-#purchase-barcode-reader { width: 100%; max-width: 520px; margin: 0 auto; overflow: hidden; }
-#purchase-barcode-reader video { width: 100% !important; border-radius: 8px; }
-.purchase-scanner-panel p { margin: 8px 0 0; color: #668575; font-size: 12px; text-align: center; }
-.purchase-barcode-manual { margin-bottom: 18px; }
-.purchase-barcode-manual > label {
-  display: block; margin-bottom: 8px; color: #315e4b; font-size: 12px; font-weight: 750;
-}
-.purchase-barcode-input-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px; }
-.purchase-lookup-button { background: #18834c; }
-.purchase-lookup-button:disabled { opacity: .55; cursor: not-allowed; }
-.purchase-barcode-message { margin: 8px 0 0; font-size: 12px; line-height: 1.5; }
-.purchase-barcode-message.is-info { color: #167444; }
-.purchase-barcode-message.is-warning { color: #a35b13; }
-@media (max-width: 520px) {
-  .purchase-barcode-section { align-items: stretch; flex-direction: column; padding: 13px; }
-  .purchase-scan-button { width: 100%; min-height: 46px; }
-  .purchase-barcode-input-row { grid-template-columns: minmax(0, 1fr); }
-  .purchase-lookup-button { width: 100%; min-height: 44px; }
-}
-
-
-
 /* -------------------------------------------------------
    Purchase Tracking - reference layout refinements
    Existing JSX/API behaviour is intentionally preserved.
@@ -824,42 +784,9 @@
   font-weight: 850;
 }
 
-.purchase-tracking .purchase-barcode-section {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  background: #f5fbf4;
-}
 
-.purchase-tracking .purchase-scan-button {
-  min-width: 150px;
-}
 
-.purchase-tracking .purchase-barcode-section::after {
-  content: "OR";
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  margin: 0;
-  padding: 2px 0;
-  background:
-    linear-gradient(#dce9df, #dce9df) left center / calc(50% - 22px) 1px no-repeat,
-    linear-gradient(#dce9df, #dce9df) right center / calc(50% - 22px) 1px no-repeat;
-  color: #8aa094;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 1.2px;
-}
 
-.purchase-tracking .purchase-barcode-manual {
-  margin-top: 28px;
-  padding: 12px;
-  border: 1px dashed #d8e9dc;
-  border-radius: 12px;
-  background: #fbfefb;
-}
 
 .purchase-tracking .purchase-type-group {
   margin-top: 8px;
@@ -1075,25 +1002,11 @@
     font-size: 17px;
   }
 
-  .purchase-tracking .purchase-barcode-section {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-    padding: 13px;
-  }
+  
 
-  .purchase-tracking .purchase-scan-button {
-    width: 100%;
-  }
 
-  .purchase-tracking .purchase-barcode-section::after {
-    margin-top: 0;
-  }
 
-  .purchase-tracking .purchase-barcode-manual {
-    margin-top: 12px;
-  }
-
-  .purchase-tracking .purchase-type-group {
+.purchase-tracking .purchase-type-group {
     padding: 12px;
   }
 
@@ -1380,4 +1293,1065 @@
 
 .purchase-tracking .form-group.expiry-date-group input {
   width: 100%;
+}
+
+
+
+/* HomyCare custom searchable product suggestions */
+.purchase-tracking .purchase-product-field {
+  position: relative;
+  z-index: 20;
+}
+
+.purchase-tracking .purchase-product-input-wrap {
+  position: relative;
+}
+
+.purchase-tracking .purchase-product-input-wrap > input {
+  padding-right: 42px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b8c79' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 14px center;
+}
+
+.purchase-tracking .purchase-product-input-wrap > input[aria-expanded="true"] {
+  border-color: #15985a;
+  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px;
+}
+
+.purchase-tracking .purchase-product-dropdown {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  z-index: 100;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid #d6e8da;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 12px 30px rgba(20, 70, 45, .16);
+}
+
+.purchase-tracking .purchase-product-dropdown-heading {
+  padding: 8px 10px 7px;
+  color: #82988b;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .65px;
+  text-transform: uppercase;
+}
+
+.purchase-tracking .purchase-product-option {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 43px;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #214c37;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.purchase-tracking .purchase-product-option:hover,
+.purchase-tracking .purchase-product-option:focus-visible {
+  outline: none;
+  background: #eff9f1;
+}
+
+.purchase-tracking .purchase-product-option-icon {
+  display: grid;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 8px;
+  background: #e7f5e9;
+  color: #16844b;
+  font-size: 14px;
+}
+
+.purchase-tracking .purchase-product-option-name {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.purchase-tracking .purchase-product-option-unit {
+  flex: 0 0 auto;
+  padding: 4px 7px;
+  border-radius: 20px;
+  background: #f3f7f1;
+  color: #6e8978;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.purchase-tracking .purchase-product-empty {
+  display: grid;
+  gap: 5px;
+  padding: 15px 12px;
+  color: #315e47;
+}
+
+.purchase-tracking .purchase-product-empty strong {
+  font-size: 12px;
+}
+
+.purchase-tracking .purchase-product-empty span,
+.purchase-tracking .purchase-product-dropdown-footer {
+  color: #80958a;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.purchase-tracking .purchase-product-dropdown-footer {
+  padding: 8px 10px;
+  border-top: 1px solid #edf2ed;
+}
+
+.purchase-tracking .purchase-product-hint {
+  display: block;
+  margin-top: 7px;
+  color: #81958a;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+@media (max-width: 700px) {
+  .purchase-tracking .purchase-product-dropdown {
+    max-height: 230px;
+  }
+
+  .purchase-tracking .purchase-product-option {
+    min-height: 46px;
+  }
+}
+
+
+/* HomyCare custom calendar picker */
+.purchase-tracking .homy-date-picker {
+  position: relative;
+  width: 100%;
+  z-index: 15;
+}
+
+.purchase-tracking .homy-date-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 43px;
+  padding: 10px 12px;
+  border: 1px solid #d6e8da;
+  border-radius: 10px;
+  background: #fff;
+  color: #214c37;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+
+.purchase-tracking .homy-date-trigger:hover,
+.purchase-tracking .homy-date-trigger.is-open {
+  border-color: #15985a;
+  box-shadow: 0 0 0 3px rgba(21, 152, 90, .09);
+}
+
+.purchase-tracking .homy-date-placeholder {
+  color: #9aaca1;
+}
+
+.purchase-tracking .homy-date-trigger-icon {
+  color: #188650;
+  font-size: 17px;
+  line-height: 1;
+}
+
+.purchase-tracking .homy-calendar-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: auto;
+  right: 0;
+  z-index: 500;
+  width: min(310px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  padding: 14px;
+  border: 1px solid #dcebe0;
+  border-radius: 16px;
+  background: #fffefa;
+  box-shadow: 0 16px 38px rgba(24, 65, 43, .19);
+  animation: homyCalendarIn .16s ease-out;
+}
+
+@keyframes homyCalendarIn {
+  from { opacity: 0; transform: translateY(-5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.purchase-tracking .homy-calendar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.purchase-tracking .homy-calendar-month-year {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #174b32;
+  cursor: pointer;
+}
+
+.purchase-tracking .homy-calendar-month-year:hover {
+  background: #eff8f0;
+}
+
+.purchase-tracking .homy-calendar-month-year strong {
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.purchase-tracking .homy-calendar-month-year span {
+  color: #82978a;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.purchase-tracking .homy-calendar-nav {
+  display: flex;
+  gap: 5px;
+}
+
+.purchase-tracking .homy-calendar-nav button {
+  display: grid;
+  width: 31px;
+  height: 31px;
+  place-items: center;
+  border: 1px solid #e1ece3;
+  border-radius: 9px;
+  background: #f5faf5;
+  color: #24784a;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.purchase-tracking .homy-calendar-nav button:hover {
+  border-color: #a8d2b4;
+  background: #eaf6ec;
+}
+
+.purchase-tracking .homy-calendar-weekdays,
+.purchase-tracking .homy-calendar-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.purchase-tracking .homy-calendar-weekdays {
+  margin-bottom: 6px;
+}
+
+.purchase-tracking .homy-calendar-weekdays span {
+  padding: 5px 0;
+  color: #879b8e;
+  font-size: 10px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.purchase-tracking .homy-calendar-day {
+  display: grid;
+  aspect-ratio: 1;
+  min-width: 0;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #365d47;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.purchase-tracking .homy-calendar-day:hover:not(:disabled) {
+  background: #edf7ee;
+  color: #087744;
+}
+
+.purchase-tracking .homy-calendar-day.is-today {
+  outline: 1px solid #e9a13c;
+  outline-offset: -2px;
+}
+
+.purchase-tracking .homy-calendar-day.is-selected {
+  background: #13834b;
+  color: #fff;
+  box-shadow: 0 3px 8px rgba(19, 131, 75, .2);
+}
+
+.purchase-tracking .homy-calendar-day.is-disabled {
+  color: #c5cec8;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+
+.purchase-tracking .homy-calendar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px solid #edf2ed;
+}
+
+.purchase-tracking .homy-calendar-footer button {
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #16834b;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.purchase-tracking .homy-calendar-footer button:hover:not(:disabled) {
+  background: #edf7ee;
+}
+
+.purchase-tracking .homy-calendar-footer button:disabled {
+  color: #b9c5bd;
+  cursor: not-allowed;
+}
+
+.purchase-tracking .homy-calendar-footer-note {
+  color: #8a9b91;
+  font-size: 10px;
+}
+
+@media (max-width: 700px) {
+  /* Align the calendar to the right edge of its date field.
+     This prevents it from extending beyond the mobile viewport. */
+  .purchase-tracking .homy-date-picker {
+    position: relative;
+    z-index: 30;
+    overflow: visible !important;
+  }
+
+  .purchase-tracking .homy-date-picker:has(.homy-calendar-popover) {
+    z-index: 1000;
+  }
+
+  .purchase-tracking .homy-calendar-popover {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: auto !important;
+    right: 0 !important;
+    width: min(300px, calc(100vw - 32px));
+    max-width: calc(100vw - 32px);
+    z-index: 1001;
+    padding: 12px;
+    box-sizing: border-box;
+  }
+
+  .purchase-tracking .homy-calendar-weekdays,
+  .purchase-tracking .homy-calendar-days {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .purchase-tracking .homy-calendar-day {
+    min-width: 0;
+    border-radius: 8px;
+    font-size: 12px;
+  }
+}
+
+
+
+
+
+/* Keep the date fields below the open calendar */
+.expiry-date-group {
+  position: relative;
+  z-index: 1;
+}
+
+/* Keep Purchase Date calendar above Expiry Date */
+.purchase-date-group {
+  position: relative;
+  z-index: 20;
+}
+
+.purchase-date-group .custom-calendar {
+  z-index: 9999;
+}
+
+
+@media (max-width: 760px) {
+  .custom-date-picker {
+    position: relative;
+    overflow: visible !important;
+  }
+
+  .custom-calendar {
+    position: absolute !important;
+    left: auto !important;
+    right: 0 !important;
+    width: min(300px, calc(100vw - 32px)) !important;
+    max-width: calc(100vw - 32px) !important;
+    z-index: 99999 !important;
+    box-sizing: border-box;
+  }
+
+  .custom-calendar-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    width: 100%;
+  }
+}
+
+/* Mobile calendar layering: actual HomyCare calendar class names */
+.purchase-tracking .form-row,
+.purchase-tracking .form-group {
+  overflow: visible;
+}
+
+.purchase-tracking .homy-date-picker {
+  isolation: isolate;
+}
+
+@media (max-width: 700px) {
+  .purchase-tracking .homy-date-picker:has(.homy-calendar-popover) {
+    position: relative;
+    z-index: 1000;
+  }
+
+  .purchase-tracking .homy-calendar-popover {
+    right: 0 !important;
+    left: auto !important;
+    transform-origin: top right;
+  }
+}
+
+
+/* Ensure whichever HomyCare date picker is open appears above the other field.
+   Both fields use the same HomyCareDatePicker component in PurchaseTracking.jsx. */
+.purchase-tracking .purchase-date-group,
+.purchase-tracking .expiry-date-group {
+  position: relative;
+  z-index: 1;
+}
+
+.purchase-tracking .purchase-date-group:has(.homy-calendar-popover),
+.purchase-tracking .expiry-date-group:has(.homy-calendar-popover) {
+  z-index: 1002;
+}
+
+.purchase-tracking .purchase-date-group .homy-date-picker,
+.purchase-tracking .expiry-date-group .homy-date-picker {
+  position: relative;
+  z-index: 1;
+}
+
+.purchase-tracking .purchase-date-group:has(.homy-calendar-popover) .homy-date-picker,
+.purchase-tracking .expiry-date-group:has(.homy-calendar-popover) .homy-date-picker {
+  z-index: 1003;
+}
+
+/* HomyCare styled select controls: hide the browser arrow and show a custom chevron */
+.purchase-tracking select,
+.purchase-tracking .purchase-form select,
+.purchase-tracking .year-selector select {
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background-color: #fff !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23188550' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 12px center !important;
+  background-size: 16px 16px !important;
+  padding-right: 38px !important;
+}
+
+.purchase-tracking select::-ms-expand {
+  display: none !important;
+}
+
+
+/* HomyCare custom Unit dropdown */
+.purchase-tracking .homy-unit-select {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  z-index: 25;
+}
+
+.purchase-tracking .homy-unit-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 43px;
+  padding: 10px 13px;
+  border: 1px solid #d7e7dc;
+  border-radius: 10px;
+  outline: none;
+  background: #fff;
+  color: #254d3d;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+
+.purchase-tracking .homy-unit-trigger:hover,
+.purchase-tracking .homy-unit-trigger.is-open,
+.purchase-tracking .homy-unit-trigger:focus-visible {
+  border-color: #15985a;
+  box-shadow: 0 0 0 3px rgba(21, 152, 90, .12);
+}
+
+.purchase-tracking .homy-unit-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: #168650;
+  font-size: 20px;
+  line-height: 1;
+  transition: transform .18s ease;
+}
+
+.purchase-tracking .homy-unit-trigger.is-open .homy-unit-chevron {
+  transform: rotate(180deg);
+}
+
+.purchase-tracking .homy-unit-options {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 1200;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid #d6e8da;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 12px 30px rgba(20, 70, 45, .16);
+  animation: homyUnitMenuIn .14s ease-out;
+}
+
+@keyframes homyUnitMenuIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.purchase-tracking .homy-unit-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 39px;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #254d3d;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.purchase-tracking .homy-unit-option:hover,
+.purchase-tracking .homy-unit-option.is-active {
+  outline: none;
+  background: #eff8f0;
+  color: #087744;
+}
+
+.purchase-tracking .homy-unit-option.is-selected {
+  background: #e7f5e9;
+  color: #087744;
+  font-weight: 800;
+}
+
+.purchase-tracking .homy-unit-check {
+  color: #13834b;
+  font-size: 14px;
+  font-weight: 900;
+}
+
+@media (max-width: 700px) {
+  .purchase-tracking .homy-unit-trigger {
+    min-height: 47px;
+    padding: 11px 10px;
+    font-size: 14px;
+  }
+
+  .purchase-tracking .homy-unit-options {
+    max-height: 230px;
+  }
+
+  .purchase-tracking .homy-unit-option {
+    min-height: 43px;
+    font-size: 14px;
+  }
+}
+
+
+
+
+/* Keep the Unit dropdown behind the Product Name suggestions */
+.purchase-tracking .purchase-product-field {
+  position: relative;
+  z-index: 100;
+}
+
+.purchase-tracking .purchase-product-dropdown {
+  z-index: 200;
+}
+
+.purchase-tracking .form-row {
+  position: relative;
+  z-index: 1;
+}
+
+.purchase-tracking .form-row .form-group:has(.homy-unit-dropdown),
+.purchase-tracking .form-row .form-group:has(.unit-dropdown) {
+  z-index: 1;
+}
+
+/* HomyCare Unit dropdown layering fix.
+   The JSX uses .homy-unit-select (not .homy-unit-dropdown).
+   Raise the active Unit field's row so its menu can extend over the next row,
+   while keeping Product Name suggestions above it. */
+.purchase-tracking .form-row:has(.homy-unit-options) {
+  position: relative;
+  z-index: 30;
+  overflow: visible;
+}
+
+.purchase-tracking .form-group:has(.homy-unit-options) {
+  position: relative;
+  z-index: 31;
+  overflow: visible;
+}
+
+.purchase-tracking .homy-unit-select:has(.homy-unit-options) {
+  position: relative;
+  z-index: 32;
+}
+
+.purchase-tracking .homy-unit-options {
+  z-index: 1200;
+}
+
+/* Keep the Product Name suggestions above the Unit menu if their
+   dropdowns happen to overlap. */
+.purchase-tracking .form-row:has(.purchase-product-field) {
+  position: relative;
+  z-index: 100;
+}
+
+.purchase-tracking .purchase-product-field {
+  position: relative;
+  z-index: 101;
+}
+
+.purchase-tracking .purchase-product-dropdown {
+  z-index: 1201;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+/* HomyCare custom Year dropdown */
+.purchase-tracking .year-dropdown {
+  position: relative;
+  width: 100px;
+  z-index: 150;
+}
+
+.purchase-tracking .year-dropdown-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  padding: 9px 12px;
+  border: 1px solid #15985a;
+  border-radius: 10px;
+  background: #fff;
+  color: #164b35;
+  font-size: 13px;
+  font-weight: 750;
+  cursor: pointer;
+  list-style: none;
+}
+
+.purchase-tracking .year-dropdown-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.purchase-tracking .year-dropdown-chevron {
+  color: #168650;
+  font-size: 19px;
+  line-height: 1;
+  transition: transform .2s ease;
+}
+
+.purchase-tracking .year-dropdown[open] .year-dropdown-chevron {
+  transform: rotate(180deg);
+}
+
+.purchase-tracking .year-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 100%;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid #d6e8da;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 12px 28px rgba(20, 70, 45, .16);
+  z-index: 151;
+}
+
+.purchase-tracking .year-dropdown-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #254d3d;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.purchase-tracking .year-dropdown-option:hover {
+  background: #eff8f0;
+  color: #087744;
+}
+
+.purchase-tracking .year-dropdown-option.is-selected {
+  background: #e7f5e9;
+  color: #087744;
+  font-weight: 800;
+}
+
+/* Purchase confirmation modal */
+.purchase-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(15, 35, 25, .48);
+  backdrop-filter: blur(3px);
+}
+
+.purchase-confirm-modal {
+  width: min(100%, 420px);
+  padding: 24px;
+  border: 1px solid #dcebe0;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 20px 60px rgba(15, 55, 35, .22);
+  color: #164b35;
+  animation: purchaseConfirmIn .18s ease-out;
+}
+
+@keyframes purchaseConfirmIn {
+  from { opacity: 0; transform: translateY(8px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.purchase-confirm-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: #eaf7ee;
+  font-size: 23px;
+}
+
+.purchase-confirm-modal h2 {
+  margin: 0 0 7px;
+  color: #164b35;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.purchase-confirm-modal > p {
+  margin: 0 0 17px;
+  color: #64796d;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.purchase-confirm-summary {
+  display: grid;
+  gap: 0;
+  margin-bottom: 20px;
+  padding: 5px 13px;
+  border: 1px solid #e0eee4;
+  border-radius: 12px;
+  background: #f8fcf9;
+}
+
+.purchase-confirm-summary > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid #e6f0e9;
+  font-size: 13px;
+}
+
+.purchase-confirm-summary > div:last-child {
+  border-bottom: 0;
+}
+
+.purchase-confirm-summary span {
+  color: #718478;
+}
+
+.purchase-confirm-summary strong {
+  color: #164b35;
+  font-weight: 750;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.purchase-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.purchase-confirm-actions button {
+  min-height: 42px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.purchase-confirm-cancel {
+  border: 1px solid #d8e6dc;
+  background: #fff;
+  color: #426252;
+}
+
+.purchase-confirm-save {
+  border: 1px solid #13864c;
+  background: linear-gradient(135deg, #20ad65, #087b43);
+  color: #fff;
+  box-shadow: 0 5px 12px rgba(8, 123, 67, .16);
+}
+
+.purchase-confirm-actions button:disabled {
+  opacity: .6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 480px) {
+  .purchase-confirm-modal {
+    padding: 19px;
+  }
+
+  .purchase-confirm-actions button {
+    flex: 1;
+    padding-inline: 10px;
+  }
+}
+
+
+/* FIX: Keep the open Expiry Date calendar above the Purchase Overview year selector.
+   The date field is inside a form row, so raise the whole row stacking context too. */
+.purchase-tracking .form-row:has(.expiry-date-group .homy-calendar-popover) {
+  position: relative;
+  z-index: 5000 !important;
+  overflow: visible !important;
+}
+
+.purchase-tracking .expiry-date-group:has(.homy-calendar-popover) {
+  position: relative;
+  z-index: 5001 !important;
+  overflow: visible !important;
+}
+
+.purchase-tracking .expiry-date-group:has(.homy-calendar-popover) .homy-date-picker {
+  position: relative;
+  z-index: 5002 !important;
+}
+
+.purchase-tracking .expiry-date-group .homy-calendar-popover {
+  z-index: 5003 !important;
+}
+
+/* Keep the later Purchase Overview section and its year menu underneath. */
+.purchase-tracking .purchase-period-header {
+  position: relative;
+  z-index: 1 !important;
+}
+
+.purchase-tracking .year-dropdown {
+  z-index: 1 !important;
+}
+
+.purchase-tracking .year-dropdown-menu {
+  z-index: 2 !important;
+}
+
+
+
+/* HomyCare custom toast notifications (replaces browser alert dialogs). */
+.purchase-toast {
+  position: fixed;
+  top: 22px;
+  right: 24px;
+  z-index: 10050;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: min(420px, calc(100vw - 32px));
+  min-height: 58px;
+  padding: 13px 14px;
+  border: 1px solid #d9e9dc;
+  border-left: 4px solid #16884d;
+  border-radius: 13px;
+  background: #fff;
+  color: #254d3d;
+  box-shadow: 0 12px 34px rgba(20, 65, 42, .18);
+  animation: homyPurchaseToastIn .22s ease-out;
+}
+
+.purchase-toast-indicator {
+  flex: 0 0 9px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #16884d;
+}
+
+.purchase-toast-message {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.purchase-toast-close {
+  display: inline-flex;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: #f1f7f2;
+  color: #527363;
+  font-size: 21px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.purchase-toast-close:hover {
+  background: #e5f2e8;
+  color: #075238;
+}
+
+.purchase-toast-success { border-left-color: #16884d; }
+.purchase-toast-success .purchase-toast-indicator { background: #16884d; }
+
+.purchase-toast-warning {
+  border-left-color: #e49a2e;
+  background: #fffdf8;
+}
+.purchase-toast-warning .purchase-toast-indicator { background: #e49a2e; }
+
+.purchase-toast-error {
+  border-left-color: #d84b4b;
+  background: #fffafa;
+}
+.purchase-toast-error .purchase-toast-indicator { background: #d84b4b; }
+
+.purchase-toast-info { border-left-color: #4b8dba; }
+.purchase-toast-info .purchase-toast-indicator { background: #4b8dba; }
+
+@keyframes homyPurchaseToastIn {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 700px) {
+  .purchase-toast {
+    top: 12px;
+    right: 12px;
+    width: calc(100vw - 24px);
+    min-height: 54px;
+    padding: 11px 12px;
+  }
+
+  .purchase-toast-message { font-size: 12px; }
+}
+
+
+/* Portal-rendered HomyCare toast: stays above all page and modal stacking contexts. */
+.purchase-toast {
+  z-index: 20000 !important;
 }

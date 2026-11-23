@@ -1,5 +1,5 @@
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import API_URL from '../api'
 import './CookingPrediction.css'
 
@@ -31,6 +31,78 @@ function getIngredientIcon(name = '') {
   if (/apple/.test(value)) return '🍎'
   if (/banana/.test(value)) return '🍌'
   return '🧺'
+}
+
+
+function CustomDropdown({ id, label, value, options, onChange }) {
+  const [open, setOpen] = useState(false)
+  const dropdownRef = useRef(null)
+  const selectedOption = options.find((option) => option.value === value)
+
+  useEffect(() => {
+    if (!open) return undefined
+
+    const handlePointerDown = (event) => {
+      if (!dropdownRef.current?.contains(event.target)) {
+        setOpen(false)
+      }
+    }
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('touchstart', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('touchstart', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [open])
+
+  return (
+    <div className="cp-control">
+      <label id={`${id}-label`}>{label}</label>
+      <div className={`cp-dropdown ${open ? 'is-open' : ''}`} ref={dropdownRef}>
+        <button
+          id={id}
+          type="button"
+          className="cp-dropdown-trigger"
+          aria-labelledby={`${id}-label`}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          onClick={() => setOpen((current) => !current)}
+        >
+          <span>{selectedOption?.label ?? ''}</span>
+          <span className="cp-dropdown-chevron" aria-hidden="true">⌄</span>
+        </button>
+
+        {open && (
+          <div className="cp-dropdown-menu" role="listbox" aria-labelledby={`${id}-label`}>
+            {options.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                role="option"
+                aria-selected={value === option.value}
+                className={`cp-dropdown-option ${value === option.value ? 'is-selected' : ''}`}
+                onClick={() => {
+                  onChange(option.value)
+                  setOpen(false)
+                }}
+              >
+                <span>{option.label}</span>
+                {value === option.value && <span className="cp-dropdown-check" aria-hidden="true">✓</span>}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  )
 }
 
 function CookingPrediction() {
@@ -198,50 +270,33 @@ function CookingPrediction() {
         className="cp-controls"
         aria-label="Prediction settings"
       >
+        <CustomDropdown
+          id="cp-forecast"
+          label="Forecast period"
+          value={forecastDays}
+          onChange={setForecastDays}
+          options={[
+            { value: 7, label: 'Next 7 days' },
+            { value: 15, label: 'Next 15 days' },
+            { value: 30, label: 'Next 30 days' },
+            { value: 60, label: 'Next 60 days' },
+            { value: 90, label: 'Next 90 days' }
+          ]}
+        />
 
-        <div className="cp-control">
-
-          <label htmlFor="cp-forecast">
-            Forecast period
-          </label>
-
-          <select
-            id="cp-forecast"
-            value={forecastDays}
-            onChange={(event) =>
-              setForecastDays(Number(event.target.value))
-            }
-          >
-            <option value={7}>Next 7 days</option>
-            <option value={15}>Next 15 days</option>
-            <option value={30}>Next 30 days</option>
-            <option value={60}>Next 60 days</option>
-            <option value={90}>Next 90 days</option>
-          </select>
-
-        </div>
-
-        <div className="cp-control">
-
-          <label htmlFor="cp-history">
-            Cooking history used
-          </label>
-
-          <select
-            id="cp-history"
-            value={lookbackDays}
-            onChange={(event) =>
-              setLookbackDays(Number(event.target.value))
-            }
-          >
-            <option value={30}>Last 30 days</option>
-            <option value={60}>Last 60 days</option>
-            <option value={90}>Last 90 days</option>
-            <option value={180}>Last 180 days</option>
-            <option value={365}>Last 365 days</option>
-          </select>
-
-        </div>
+        <CustomDropdown
+          id="cp-history"
+          label="Cooking history used"
+          value={lookbackDays}
+          onChange={setLookbackDays}
+          options={[
+            { value: 30, label: 'Last 30 days' },
+            { value: 60, label: 'Last 60 days' },
+            { value: 90, label: 'Last 90 days' },
+            { value: 180, label: 'Last 180 days' },
+            { value: 365, label: 'Last 365 days' }
+          ]}
+        />
 
         <button
           className="cp-refresh"
@@ -253,7 +308,6 @@ function CookingPrediction() {
             ? 'Refreshing…'
             : '↻ Refresh predictions'}
         </button>
-
       </section>
 
       {/* Error */}

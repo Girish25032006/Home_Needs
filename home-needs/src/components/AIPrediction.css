@@ -1,4 +1,4 @@
-/* AI Predictions — Home Needs */
+/* AI Predictions — HomyCare */
 .ai-prediction {
   --ai-green: #159447;
   --ai-green-dark: #075b3a;
@@ -98,7 +98,7 @@
 .prediction-controls { display: flex; gap: 12px; }
 .prediction-search { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0 12px; border: 1px solid #d8e8dd; border-radius: 10px; background: #fff; }
 .prediction-search input { width: 100%; min-width: 0; padding: 12px 0; border: 0; outline: 0; }
-.prediction-controls select { min-width: 160px; padding: 12px; border: 1px solid #d8e8dd; border-radius: 10px; background: white; color: var(--ai-text); }
+
 .prediction-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
 .prediction-product-card { min-width: 0; padding: 16px; border: 1px solid #f1b7ad; border-radius: 14px; background: #fff8f6; }
 .prediction-product-card.status-warning { border-color: #eed8a5; background: #fffcf4; }
@@ -176,7 +176,7 @@
   .ai-modal-overlay { align-items: flex-end; padding: 0; }
   .ai-details-modal, .all-predictions-modal { width: 100%; max-width: none; max-height: 92dvh; padding: 18px 14px calc(18px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; }
   .prediction-controls { flex-direction: column; }
-  .prediction-controls select { width: 100%; }
+
   .section-title h2 { font-size: 17px; }
   .section-title p { font-size: 11px; }
   .product-card-actions { flex-direction: column; }
@@ -496,7 +496,7 @@
 .prediction-controls { display: flex; gap: 12px; }
 .prediction-search { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0 12px; border: 1px solid #d8e8dd; border-radius: 10px; background: #fff; }
 .prediction-search input { width: 100%; min-width: 0; padding: 12px 0; border: 0; outline: 0; }
-.prediction-controls select { min-width: 160px; padding: 12px; border: 1px solid #d8e8dd; border-radius: 10px; background: white; color: #123a2b; }
+
 .prediction-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; }
 .prediction-product-card { min-width: 0; padding: 16px; border: 1px solid #f1b7ad; border-radius: 14px; background: #fff8f6; }
 .prediction-product-card.status-warning { border-color: #eed8a5; background: #fffcf4; }
@@ -601,7 +601,7 @@
   .ai-modal-overlay { align-items: flex-end; padding: 0; }
   .ai-details-modal, .all-predictions-modal { width: 100%; max-width: none; max-height: 92dvh; padding: 18px 14px calc(18px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; }
   .prediction-controls { flex-direction: column; }
-  .prediction-controls select { width: 100%; }
+
   .section-title h2 { font-size: 17px; }
   .section-title p { font-size: 11px; }
   .product-card-actions { flex-direction: column; }
@@ -2308,4 +2308,59 @@
   .ai-prediction .attention-card .attention-product-name p {
     font-size: 8px !important;
   }
+}
+
+
+/* HomyCare custom status dropdown */
+.ai-status-dropdown { position: relative; min-width: 180px; flex: 0 0 180px; }
+.ai-status-trigger {
+  width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 11px 13px; border: 1px solid #d8e8dd; border-radius: 10px; background: #fff;
+  color: #123a2b; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.ai-status-trigger:hover, .ai-status-trigger.is-open { border-color: #159447; box-shadow: 0 0 0 3px rgba(21,148,71,.09); }
+.ai-status-chevron { color: #16834a; font-size: 16px; transition: transform .18s ease; }
+.ai-status-trigger.is-open .ai-status-chevron { transform: rotate(180deg); }
+.ai-status-options {
+  position: absolute; z-index: 10020; top: calc(100% + 7px); right: 0; left: 0; padding: 6px;
+  border: 1px solid #dcebe0; border-radius: 12px; background: #fff;
+  box-shadow: 0 12px 30px rgba(18,58,43,.15); max-height: 260px; overflow-y: auto;
+}
+.ai-status-option {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 11px; border: 0; border-radius: 8px; background: transparent;
+  color: #315b45; font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.ai-status-option:hover { background: #f1f8f2; }
+.ai-status-option.selected { background: #eaf7ed; color: #08733d; font-weight: 700; }
+@media (max-width: 700px) {
+  .ai-status-dropdown { width: 100%; min-width: 0; flex: 1 1 auto; }
+  .ai-status-options { right: 0; left: 0; }
+}
+
+/* Shared HomyCare toast style, portal-rendered above modals. */
+.purchase-toast {
+  position: fixed; top: max(18px, env(safe-area-inset-top)); right: 20px; z-index: 20000 !important;
+  width: min(420px, calc(100vw - 32px)); min-height: 58px; display: flex; align-items: center; gap: 12px;
+  padding: 13px 14px; border: 1px solid #dcebe0; border-left: 5px solid #4b8dba; border-radius: 12px;
+  background: #fff; color: #174b32; box-shadow: 0 12px 35px rgba(15,55,35,.18);
+  animation: aiToastEnter .22s ease-out;
+}
+.purchase-toast-indicator { width: 9px; height: 9px; flex: 0 0 9px; border-radius: 50%; background: #4b8dba; }
+.purchase-toast-message { flex: 1; min-width: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.purchase-toast-close { width: 28px; height: 28px; flex: 0 0 28px; border: 0; border-radius: 7px; background: transparent; color: #587365; font-size: 21px; line-height: 1; cursor: pointer; }
+.purchase-toast-close:hover { background: #f0f6f1; }
+.purchase-toast-success { border-left-color: #16884d; }
+.purchase-toast-success .purchase-toast-indicator { background: #16884d; }
+.purchase-toast-warning { border-left-color: #e49a2e; background: #fffdf8; }
+.purchase-toast-warning .purchase-toast-indicator { background: #e49a2e; }
+.purchase-toast-error { border-left-color: #d84b4b; background: #fffafa; }
+.purchase-toast-error .purchase-toast-indicator { background: #d84b4b; }
+.purchase-toast-info { border-left-color: #4b8dba; }
+.purchase-toast-info .purchase-toast-indicator { background: #4b8dba; }
+@keyframes aiToastEnter { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+@media (max-width: 520px) {
+  .purchase-toast { top: max(12px, env(safe-area-inset-top)); right: 12px; width: calc(100vw - 24px); padding: 11px 12px; }
+  .purchase-toast-message { font-size: 12px; }
 }

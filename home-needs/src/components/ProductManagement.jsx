@@ -1,8 +1,187 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import './ProductManagement.css'
 
 import API_URL from '../api'
+
+
+function toDateInputValue(value) {
+   if (!value) return ''
+   if (typeof value === 'string') {
+      const isoMatch = value.match(/^(\d{4}-\d{2}-\d{2})/)
+      if (isoMatch) return isoMatch[1]
+   }
+   const parsed = value instanceof Date ? value : new Date(value)
+   if (Number.isNaN(parsed.getTime())) return ''
+   const year = parsed.getFullYear()
+   const month = String(parsed.getMonth() + 1).padStart(2, '0')
+   const day = String(parsed.getDate()).padStart(2, '0')
+   return `${year}-${month}-${day}`
+}
+
+function CustomDropdown({ value, options, onChange, ariaLabel, className = '' }) {
+   const [isOpen, setIsOpen] = useState(false)
+   const [activeIndex, setActiveIndex] = useState(() =>
+      Math.max(0, options.findIndex((option) => option.value === value))
+   )
+   const rootRef = useRef(null)
+   const selectedOption = options.find((option) => option.value === value) || options[0]
+
+   useEffect(() => {
+      const handleOutsideClick = (event) => {
+         if (rootRef.current && !rootRef.current.contains(event.target)) setIsOpen(false)
+      }
+      const handleEscape = (event) => {
+         if (event.key === 'Escape') setIsOpen(false)
+      }
+      document.addEventListener('mousedown', handleOutsideClick)
+      document.addEventListener('touchstart', handleOutsideClick)
+      document.addEventListener('keydown', handleEscape)
+      return () => {
+         document.removeEventListener('mousedown', handleOutsideClick)
+         document.removeEventListener('touchstart', handleOutsideClick)
+         document.removeEventListener('keydown', handleEscape)
+      }
+   }, [])
+
+   useEffect(() => {
+      const index = options.findIndex((option) => option.value === value)
+      setActiveIndex(index >= 0 ? index : 0)
+   }, [value, options])
+
+   const chooseOption = (option) => {
+      onChange(option.value)
+      setActiveIndex(options.findIndex((item) => item.value === option.value))
+      setIsOpen(false)
+   }
+
+   const handleKeyDown = (event) => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+         event.preventDefault()
+         if (!isOpen) {
+            setIsOpen(true)
+            return
+         }
+         const direction = event.key === 'ArrowDown' ? 1 : -1
+         setActiveIndex((current) => (current + direction + options.length) % options.length)
+      } else if (event.key === 'Enter' || event.key === ' ') {
+         if (isOpen) {
+            event.preventDefault()
+            chooseOption(options[activeIndex])
+         } else {
+            event.preventDefault()
+            setIsOpen(true)
+         }
+      } else if (event.key === 'Home') {
+         event.preventDefault()
+         setActiveIndex(0)
+      } else if (event.key === 'End') {
+         event.preventDefault()
+         setActiveIndex(options.length - 1)
+      }
+   }
+
+   return (
+      <div className={`pm-custom-select ${className}`} ref={rootRef}>
+         <button
+            type="button"
+            className={`pm-custom-select-trigger ${isOpen ? 'is-open' : ''}`}
+            aria-label={ariaLabel}
+            aria-haspopup="listbox"
+            aria-expanded={isOpen}
+            onClick={() => setIsOpen((open) => !open)}
+            onKeyDown={handleKeyDown}
+         >
+            <span className="pm-custom-select-value">{selectedOption?.label}</span>
+            <span className="pm-custom-select-chevron" aria-hidden="true">⌄</span>
+         </button>
+         {isOpen && (
+            <div className="pm-custom-select-menu" role="listbox" aria-label={ariaLabel}>
+               {options.map((option, index) => (
+                  <button
+                     type="button"
+                     role="option"
+                     aria-selected={option.value === value}
+                     key={option.value}
+                     className={`pm-custom-select-option ${option.value === value ? 'selected' : ''} ${index === activeIndex ? 'keyboard-active' : ''}`}
+                     onMouseEnter={() => setActiveIndex(index)}
+                     onClick={() => chooseOption(option)}
+                  >
+                     <span>{option.label}</span>
+                     {option.value === value && <span className="pm-custom-select-check" aria-hidden="true">✓</span>}
+                  </button>
+               ))}
+            </div>
+         )}
+      </div>
+   )
+}
+
+function CustomDatePicker({ value, onChange, placeholder = 'Select date', allowClear = false, ariaLabel }) {
+   const [isOpen, setIsOpen] = useState(false)
+   const [visibleMonth, setVisibleMonth] = useState(() => {
+      const selected = value ? new Date(`${value}T12:00:00`) : new Date()
+      return new Date(selected.getFullYear(), selected.getMonth(), 1)
+   })
+   const rootRef = useRef(null)
+   const selectedDate = value ? new Date(`${value}T12:00:00`) : null
+   const monthLabel = visibleMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+   const firstWeekday = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1).getDay()
+   const daysInMonth = new Date(visibleMonth.getFullYear(), visibleMonth.getMonth() + 1, 0).getDate()
+   const cells = [...Array(firstWeekday).fill(null), ...Array.from({ length: daysInMonth }, (_, i) => i + 1)]
+   while (cells.length % 7) cells.push(null)
+   useEffect(() => {
+      const closeOutside = (event) => { if (rootRef.current && !rootRef.current.contains(event.target)) setIsOpen(false) }
+      const closeEscape = (event) => { if (event.key === 'Escape') setIsOpen(false) }
+      document.addEventListener('mousedown', closeOutside)
+      document.addEventListener('touchstart', closeOutside)
+      document.addEventListener('keydown', closeEscape)
+      return () => { document.removeEventListener('mousedown', closeOutside); document.removeEventListener('touchstart', closeOutside); document.removeEventListener('keydown', closeEscape) }
+   }, [])
+   const changeMonth = (amount) => setVisibleMonth(current => new Date(current.getFullYear(), current.getMonth() + amount, 1))
+   const chooseDay = (day) => {
+      const date = `${visibleMonth.getFullYear()}-${String(visibleMonth.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+      onChange(date)
+      setIsOpen(false)
+   }
+   const displayValue = selectedDate && !Number.isNaN(selectedDate.getTime())
+      ? selectedDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+      : ''
+   return (
+      <div className="pm-date-picker" ref={rootRef}>
+         <button type="button" className={`pm-date-trigger ${isOpen ? 'is-open' : ''}`} aria-label={ariaLabel || placeholder} aria-haspopup="dialog" aria-expanded={isOpen} onClick={() => {
+            if (value) { const d = new Date(`${value}T12:00:00`); if (!Number.isNaN(d.getTime())) setVisibleMonth(new Date(d.getFullYear(), d.getMonth(), 1)) }
+            setIsOpen(open => !open)
+         }}>
+            <span className={displayValue ? '' : 'pm-date-placeholder'}>{displayValue || placeholder}</span>
+            <span className="pm-date-icon" aria-hidden="true">▦</span>
+         </button>
+         {isOpen && (
+            <div className="pm-calendar-popover" role="dialog" aria-label="Choose date">
+               <div className="pm-calendar-header">
+                  <button type="button" aria-label="Previous month" onClick={() => changeMonth(-1)}>‹</button>
+                  <strong>{monthLabel}</strong>
+                  <button type="button" aria-label="Next month" onClick={() => changeMonth(1)}>›</button>
+               </div>
+               <div className="pm-calendar-grid">
+                  {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map(day => <span className="pm-calendar-weekday" key={day}>{day}</span>)}
+                  {cells.map((day, index) => {
+                     if (!day) return <span className="pm-calendar-empty" key={`empty-${index}`} />
+                     const isSelected = selectedDate && selectedDate.getFullYear() === visibleMonth.getFullYear() && selectedDate.getMonth() === visibleMonth.getMonth() && selectedDate.getDate() === day
+                     const today = new Date()
+                     const isToday = today.getFullYear() === visibleMonth.getFullYear() && today.getMonth() === visibleMonth.getMonth() && today.getDate() === day
+                     return <button type="button" key={`${visibleMonth.getFullYear()}-${visibleMonth.getMonth()}-${day}`} className={`pm-calendar-day ${isSelected ? 'selected' : ''} ${isToday ? 'today' : ''}`} onClick={() => chooseDay(day)}>{day}</button>
+                  })}
+               </div>
+               <div className="pm-calendar-footer">
+                  <button type="button" onClick={() => { const now = new Date(); setVisibleMonth(new Date(now.getFullYear(), now.getMonth(), 1)); chooseDay(now.getDate()) }}>Today</button>
+                  {allowClear && value && <button type="button" onClick={() => { onChange(''); setIsOpen(false) }}>Clear date</button>}
+               </div>
+            </div>
+         )}
+      </div>
+   )
+}
 
 function ProductManagement({ onAddProduct }) {
 
@@ -14,6 +193,13 @@ function ProductManagement({ onAddProduct }) {
    const [selectedCategory, setSelectedCategory] = useState('All')
 
    const [editingProduct, setEditingProduct] = useState(null)
+   const [pmToast, setPmToast] = useState(null)
+
+   const showPmToast = (type, message) => {
+      setPmToast({ type, message })
+      window.clearTimeout(showPmToast.timeoutId)
+      showPmToast.timeoutId = window.setTimeout(() => setPmToast(null), 3200)
+   }
    const [galleryImages, setGalleryImages] = useState([])
    const [gallerySearch, setGallerySearch] = useState('')
    const [appliedGallerySearch, setAppliedGallerySearch] = useState('')
@@ -258,11 +444,11 @@ function ProductManagement({ onAddProduct }) {
             body: JSON.stringify({ image_url: imageUrl })
          })
          const data = await response.json()
-         if (!response.ok) { alert(data.message || 'Unable to save product image'); return }
+         if (!response.ok) { showPmToast('error', data.message || 'Unable to save product image'); return }
          setProductImages((current) => ({ ...current, [product.id]: imageUrl }))
          setGalleryProduct(null)
          setImageMenuProduct(null)
-      } catch (error) { console.error('Error saving product image:', error); alert('Unable to connect to backend') }
+      } catch (error) { console.error('Error saving product image:', error); showPmToast('error', 'Unable to connect to backend') }
       finally { setImageBusy(false) }
    }
 
@@ -271,10 +457,10 @@ function ProductManagement({ onAddProduct }) {
       try {
          const response = await fetch(`${API_URL}/products/${product.id}/image`, { method: 'DELETE', credentials: 'include' })
          const data = await response.json()
-         if (!response.ok) { alert(data.message || 'Unable to remove product image'); return }
+         if (!response.ok) { showPmToast('error', data.message || 'Unable to remove product image'); return }
          setProductImages((current) => { const updated = { ...current }; delete updated[product.id]; return updated })
          setImageMenuProduct(null)
-      } catch (error) { console.error('Error removing product image:', error); alert('Unable to connect to backend') }
+      } catch (error) { console.error('Error removing product image:', error); showPmToast('error', 'Unable to connect to backend') }
       finally { setImageBusy(false) }
    }
 
@@ -302,13 +488,11 @@ function ProductManagement({ onAddProduct }) {
    const handleEdit = (product) => {
 
       setEditingProduct({
-
          ...product,
-
          quantity: product.quantity,
-
-         price: product.price
-
+         price: product.price,
+         purchase_date: toDateInputValue(product.purchase_date),
+         expiry_date: toDateInputValue(product.expiry_date || product.expiryDate)
       })
 
    }
@@ -351,13 +535,8 @@ function ProductManagement({ onAddProduct }) {
 
                   price: editingProduct.price,
 
-                  purchaseDate:
-
-                     editingProduct.purchase_date
-
-                        ? editingProduct.purchase_date.substring(0, 10)
-
-                        : ''
+                  purchaseDate: toDateInputValue(editingProduct.purchase_date),
+                  expiryDate: toDateInputValue(editingProduct.expiry_date)
 
                })
 
@@ -369,7 +548,7 @@ function ProductManagement({ onAddProduct }) {
 
          if (response.ok) {
 
-            alert('Product updated successfully!')
+            showPmToast('success', 'Product updated successfully!')
 
             setEditingProduct(null)
 
@@ -382,17 +561,13 @@ function ProductManagement({ onAddProduct }) {
             )
 
          } else {
-
-            alert(
-
-               data.message ||
-
-               'Failed to update product'
-
-            )
-
+             const message = String(data.message || '').trim()
+             if (response.status === 400 && /no changes were made/i.test(message)) {
+                showPmToast('success', 'No changes detected. Your product is already up to date.')
+             } else {
+                showPmToast('error', message || 'Failed to update product')
+             }
          }
-
       } catch (error) {
 
          console.error(
@@ -403,11 +578,7 @@ function ProductManagement({ onAddProduct }) {
 
          )
 
-         alert(
-
-            'Unable to connect to backend'
-
-         )
+         showPmToast('error', 'Unable to connect to backend')
 
       }
 
@@ -546,6 +717,13 @@ function ProductManagement({ onAddProduct }) {
    return (
 
        <div className="product-management">
+         {pmToast && (
+            <div className={`pm-toast ${pmToast.type}`} role="status" aria-live="polite">
+               <span className="pm-toast-mark">{pmToast.type === 'error' ? '!' : '✓'}</span>
+               <span>{pmToast.message}</span>
+               <button type="button" aria-label="Dismiss notification" onClick={() => setPmToast(null)}>×</button>
+            </div>
+         )}
 
     
 
@@ -707,20 +885,30 @@ function ProductManagement({ onAddProduct }) {
          {showFilters && (
             <div className="product-filter-panel">
                <label>Stock status
-                  <select value={stockFilter} onChange={(e) => setStockFilter(e.target.value)}>
-                     <option value="all">All stock statuses</option>
-                     <option value="low">Low stock</option>
-                     <option value="out">Out of stock</option>
-                     <option value="available">Available</option>
-                  </select>
+                  <CustomDropdown
+                      ariaLabel="Stock status"
+                      value={stockFilter}
+                      onChange={setStockFilter}
+                      options={[
+                         { value: 'all', label: 'All stock statuses' },
+                         { value: 'low', label: 'Low stock' },
+                         { value: 'out', label: 'Out of stock' },
+                         { value: 'available', label: 'Available' }
+                      ]}
+                   />
                </label>
                <label>Sort products
-                  <select value={sortOrder} onChange={(e) => setSortOrder(e.target.value)}>
-                     <option value="low-stock">Low stock first</option>
-                     <option value="name">Name: A to Z</option>
-                     <option value="price-high">Price: high to low</option>
-                     <option value="price-low">Price: low to high</option>
-                  </select>
+                  <CustomDropdown
+                      ariaLabel="Sort products"
+                      value={sortOrder}
+                      onChange={setSortOrder}
+                      options={[
+                         { value: 'low-stock', label: 'Low stock first' },
+                         { value: 'name', label: 'Name: A to Z' },
+                         { value: 'price-high', label: 'Price: high to low' },
+                         { value: 'price-low', label: 'Price: low to high' }
+                      ]}
+                   />
                </label>
                <button type="button" onClick={() => { setStockFilter('all'); setSortOrder('low-stock'); setSelectedCategory('All'); setSearch('') }}>Reset</button>
             </div>
@@ -779,12 +967,17 @@ function ProductManagement({ onAddProduct }) {
          <div className="products-section-heading">
             <div><h2>Products ({filteredProducts.length})</h2><span>Browse your household inventory</span></div>
             <label className="inline-sort">Sort
-               <select value={sortOrder} onChange={(e) => setSortOrder(e.target.value)}>
-                  <option value="low-stock">Low Stock First</option>
-                  <option value="name">Name A–Z</option>
-                  <option value="price-high">Price High–Low</option>
-                  <option value="price-low">Price Low–High</option>
-               </select>
+               <CustomDropdown
+                   ariaLabel="Sort products"
+                   value={sortOrder}
+                   onChange={setSortOrder}
+                   options={[
+                      { value: 'low-stock', label: 'Low Stock First' },
+                      { value: 'name', label: 'Name A–Z' },
+                      { value: 'price-high', label: 'Price High–Low' },
+                      { value: 'price-low', label: 'Price Low–High' }
+                   ]}
+                />
             </label>
          </div>
          <div className="category-sections">
@@ -869,13 +1062,13 @@ function ProductManagement({ onAddProduct }) {
                                                  })
                                                  const data = await response.json()
                                                  if (response.ok) {
-                                                    alert('Product deleted successfully!')
+                                                    showPmToast('success', 'Product deleted successfully!')
                                                     await fetchProducts()
                                                     window.dispatchEvent(new CustomEvent('productsUpdated'))
-                                                 } else alert(data.message || 'Failed to delete product')
+                                                 } else showPmToast('error', data.message || 'Failed to delete product')
                                               } catch (error) {
                                                  console.error('Error deleting product:', error)
-                                                 alert('Unable to connect to backend')
+                                                 showPmToast('error', 'Unable to connect to backend')
                                               }
                                            }}
                                            title="Delete"
@@ -1125,35 +1318,21 @@ function ProductManagement({ onAddProduct }) {
 
                      </label>
 
-                     <select
-
-                        value={normalizeCategory(editingProduct.category)}
-
-                        onChange={(e) =>
-
-                           setEditingProduct({
-
-                              ...editingProduct,
-
-                              category: e.target.value
-
-                           })
-
-                        }
-
-                     >
-
-                        {CATEGORY_ORDER.map((category) => (
-
-                           <option key={category} value={category}>
-
-                              {CATEGORY_CONFIG[category].icon} {category}
-
-                           </option>
-
-                        ))}
-
-                     </select>
+                     <CustomDropdown
+                         className="pm-category-dropdown"
+                         ariaLabel="Product category"
+                         value={normalizeCategory(editingProduct.category)}
+                         onChange={(value) =>
+                            setEditingProduct({
+                               ...editingProduct,
+                               category: value
+                            })
+                         }
+                         options={CATEGORY_ORDER.map((category) => ({
+                            value: category,
+                            label: `${CATEGORY_CONFIG[category].icon} ${category}`
+                         }))}
+                      />
 
                   </div>
 
@@ -1283,40 +1462,27 @@ function ProductManagement({ onAddProduct }) {
 
                      </label>
 
-                     <input
+                     <CustomDatePicker
+                        value={toDateInputValue(editingProduct.purchase_date)}
+                        placeholder="Select purchase date"
+                        ariaLabel="Purchase date"
+                        onChange={(date) => setEditingProduct({ ...editingProduct, purchase_date: date })}
+                     />
 
-                        type="date"
+                  </div>
 
-                        value={
+                  {/* Expiry Date */}
 
-                           editingProduct.purchase_date
+                  <div className="form-group">
 
-                              ? editingProduct.purchase_date.substring(
+                     <label>Expiry Date</label>
 
-                                    0,
-
-                                    10
-
-                                 )
-
-                              : ''
-
-                        }
-
-                        onChange={(e) =>
-
-                           setEditingProduct({
-
-                              ...editingProduct,
-
-                              purchase_date:
-
-                                 e.target.value
-
-                           })
-
-                        }
-
+                     <CustomDatePicker
+                        value={toDateInputValue(editingProduct.expiry_date)}
+                        placeholder="Select expiry date"
+                        ariaLabel="Expiry date"
+                        allowClear
+                        onChange={(date) => setEditingProduct({ ...editingProduct, expiry_date: date })}
                      />
 
                   </div>

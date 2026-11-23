@@ -110,7 +110,12 @@ function SmartNotifications() {
     try {
       const response = await fetch(`${API_URL}/product-reminder-settings`, { credentials: 'include' })
       const data = await readResponse(response, 'Unable to load product settings')
-      setProductSettings(Array.isArray(data) ? data : (data.products || []))
+      const rows = Array.isArray(data) ? data : (data.products || [])
+      const uniqueRows = [...new Map(
+        rows.filter(item => item && (item.product_id ?? item.id) != null)
+          .map(item => [String(item.product_id ?? item.id), item])
+      ).values()]
+      setProductSettings(uniqueRows)
     } catch (err) {
       setError(err.message || 'Unable to load product settings.')
     } finally {
@@ -228,7 +233,9 @@ function SmartNotifications() {
       expiry_notifications_enabled: product.expiry_notifications_enabled == null
         ? true : Boolean(Number(product.expiry_notifications_enabled)),
       low_stock_notifications_enabled: product.low_stock_notifications_enabled == null
-        ? true : Boolean(Number(product.low_stock_notifications_enabled))
+        ? true : Boolean(Number(product.low_stock_notifications_enabled)),
+      ai_notifications_enabled: product.ai_notifications_enabled == null
+        ? true : Boolean(Number(product.ai_notifications_enabled))
     })
   }
 
@@ -246,7 +253,8 @@ function SmartNotifications() {
           expiry_reminder_days: selectedProduct.expiry_reminder_days === '' ? null : Number(selectedProduct.expiry_reminder_days),
           low_stock_threshold: selectedProduct.low_stock_threshold === '' ? null : Number(selectedProduct.low_stock_threshold),
           expiry_notifications_enabled: selectedProduct.expiry_notifications_enabled,
-          low_stock_notifications_enabled: selectedProduct.low_stock_notifications_enabled
+          low_stock_notifications_enabled: selectedProduct.low_stock_notifications_enabled,
+          ai_notifications_enabled: selectedProduct.ai_notifications_enabled
         })
       })
       await readResponse(response, 'Failed to save product settings')
@@ -321,11 +329,25 @@ function SmartNotifications() {
             <div className="editor-toggles">
               <label><span>Expiry alerts</span><input type="checkbox" checked={selectedProduct.expiry_notifications_enabled} onChange={e => setSelectedProduct(p => ({...p, expiry_notifications_enabled: e.target.checked}))} /></label>
               <label><span>Low-stock alerts</span><input type="checkbox" checked={selectedProduct.low_stock_notifications_enabled} onChange={e => setSelectedProduct(p => ({...p, low_stock_notifications_enabled: e.target.checked}))} /></label>
+              <label><span>AI-prediction alerts</span><input type="checkbox" checked={selectedProduct.ai_notifications_enabled} onChange={e => setSelectedProduct(p => ({...p, ai_notifications_enabled: e.target.checked}))} /></label>
             </div>
             <div className="editor-actions"><button className="save-button" onClick={saveProductSettings} disabled={savingProduct}>{savingProduct ? 'Saving…' : 'Save product settings'}</button><button className="cancel-button" onClick={() => setSelectedProduct(null)}>Cancel</button></div>
           </div>}
           {productsLoading ? <p className="panel-state">Loading products…</p> : <div className="product-list">
-            {filteredProducts.map(product => <article className="product-row" key={product.product_id}><div className="product-row-icon">📦</div><div className="product-row-info"><strong>{product.product_name}</strong><small>Expiry: {product.effective_expiry_reminder_days ?? settings.expiry_reminder_days} days · Low stock: {product.effective_low_stock_threshold ?? settings.low_stock_threshold}</small></div><button className="edit-button" onClick={() => editProduct(product)}>Edit</button></article>)}
+            {filteredProducts.map(product => (
+              <article className="product-row" key={product.product_id || product.id}>
+                <div className="product-row-icon" aria-hidden="true">📦</div>
+                <div className="product-row-info">
+                  <strong title={product.product_name}>{product.product_name}</strong>
+                  <small title={`Expiry: ${product.effective_expiry_reminder_days ?? settings.expiry_reminder_days} days · Low stock: ${product.effective_low_stock_threshold ?? settings.low_stock_threshold}`}>
+                    Expiry: {product.effective_expiry_reminder_days ?? settings.expiry_reminder_days} days
+                    <span className="product-row-separator">·</span>
+                    Low stock: {product.effective_low_stock_threshold ?? settings.low_stock_threshold}
+                  </small>
+                </div>
+                <button className="edit-button" onClick={() => editProduct(product)}>Edit</button>
+              </article>
+            ))}
             {filteredProducts.length === 0 && <p className="panel-state">No matching products found.</p>}
           </div>}
         </div>}

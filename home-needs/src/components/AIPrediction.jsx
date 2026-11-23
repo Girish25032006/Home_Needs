@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { createPortal } from 'react-dom'
 
@@ -25,6 +25,24 @@ function AIPrediction() {
   const [searchTerm, setSearchTerm] = useState('')
 
   const [statusFilter, setStatusFilter] = useState('All Status')
+  const [statusDropdownOpen, setStatusDropdownOpen] = useState(false)
+  const [toast, setToast] = useState(null)
+  const toastTimerRef = useRef(null)
+
+  const showToast = (message, type = 'info') => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    setToast({ message, type })
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null)
+      toastTimerRef.current = null
+    }, 3500)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    }
+  }, [])
 
   const [selectedProduct, setSelectedProduct] = useState(null)
 
@@ -1168,7 +1186,7 @@ function AIPrediction() {
 
     if (recommendedQuantity <= 0) {
 
-      alert('No additional quantity is required for this product.')
+      showToast('No additional quantity is required for this product.', 'info')
 
       return
 
@@ -1188,7 +1206,7 @@ function AIPrediction() {
 
     if (!Number.isFinite(quantity) || quantity <= 0) {
 
-      alert('Please enter a quantity greater than 0.')
+      showToast('Please enter a quantity greater than 0.', 'warning')
 
       return
 
@@ -1220,7 +1238,7 @@ function AIPrediction() {
 
       setShoppingQuantity('')
 
-      alert(`${data.product_name || item.product_name} (${quantity} ${item.unit}) added to your Shopping List!`)
+      showToast(`${data.product_name || item.product_name} (${quantity} ${item.unit}) added to your Shopping List!`, 'success')
 
       window.dispatchEvent(new Event('shoppingListUpdated'))
 
@@ -1228,7 +1246,7 @@ function AIPrediction() {
 
       console.error('Shopping list error:', error)
 
-      alert(error.message || 'Unable to add product to Shopping List.')
+      showToast(error.message || 'Unable to add product to Shopping List.', 'error')
 
     } finally {
 
@@ -1303,12 +1321,15 @@ function AIPrediction() {
   // -----------------------------------
 
   const formatQuantity = (value) => {
+
     const number = Number(value ?? 0);
 
     if (!Number.isFinite(number)) return '0';
+
     if (Number.isInteger(number)) return String(number);
 
     return number.toFixed(2).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+
   };
 
   const visibleAttentionProducts = sortedRecommendations.filter((item) => {
@@ -1334,6 +1355,25 @@ function AIPrediction() {
   return (
 
     <div className="ai-prediction">
+      {toast && createPortal(
+        <div className={`purchase-toast purchase-toast-${toast.type}`} role="status" aria-live="polite">
+          <span className="purchase-toast-indicator" aria-hidden="true" />
+          <span className="purchase-toast-message">{toast.message}</span>
+          <button
+            type="button"
+            className="purchase-toast-close"
+            aria-label="Dismiss notification"
+            onClick={() => {
+              if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+              toastTimerRef.current = null
+              setToast(null)
+            }}
+          >
+            ×
+          </button>
+        </div>,
+        document.body
+      )}
 
       <header className="ai-page-header">
 
@@ -1350,8 +1390,6 @@ function AIPrediction() {
           </div>
 
         </div>
-
-        
 
       </header>
 
@@ -1663,53 +1701,38 @@ function AIPrediction() {
 
               </div>
 
-              <select
-
-                value={statusFilter}
-
-                onChange={(e) =>
-
-                  setStatusFilter(
-
-                    e.target.value
-
-                  )
-
-                }
-
-              >
-
-                <option>
-
-                  All Status
-
-                </option>
-
-                <option>
-
-                  Running Low
-
-                </option>
-
-                <option>
-
-                  Predicted Soon
-
-                </option>
-
-                <option>
-
-                  Sufficient
-
-                </option>
-
-                <option>
-
-                  Insufficient Data
-
-                </option>
-
-              </select>
+              <div className="ai-status-dropdown">
+                <button
+                  type="button"
+                  className={`ai-status-trigger${statusDropdownOpen ? ' is-open' : ''}`}
+                  aria-haspopup="listbox"
+                  aria-expanded={statusDropdownOpen}
+                  onClick={() => setStatusDropdownOpen((open) => !open)}
+                >
+                  <span>{statusFilter}</span>
+                  <span className="ai-status-chevron" aria-hidden="true">▾</span>
+                </button>
+                {statusDropdownOpen && (
+                  <div className="ai-status-options" role="listbox" aria-label="Filter by status">
+                    {['All Status', 'Running Low', 'Predicted Soon', 'Sufficient', 'Insufficient Data'].map((status) => (
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={statusFilter === status}
+                        className={`ai-status-option${statusFilter === status ? ' selected' : ''}`}
+                        key={status}
+                        onClick={() => {
+                          setStatusFilter(status)
+                          setStatusDropdownOpen(false)
+                        }}
+                      >
+                        {status}
+                        {statusFilter === status && <span aria-hidden="true">✓</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
             </div>
 
@@ -1731,7 +1754,7 @@ function AIPrediction() {
 
                 <p>
 
-                  Please wait while Home Needs analyzes your household data.
+                  Please wait while HomyCare analyzes your household data.
 
                 </p>
 
@@ -2455,7 +2478,7 @@ function AIPrediction() {
 
                   )}
 
-                  <p className="ai-chart-footnote">“Actual” is based on the next regular purchase recorded in Home Needs; it is not a sensor-measured empty-stock time.</p>
+                  <p className="ai-chart-footnote">“Actual” is based on the next regular purchase recorded in HomyCare; it is not a sensor-measured empty-stock time.</p>
 
                 </div>
 
@@ -2472,7 +2495,6 @@ function AIPrediction() {
               </div>
 
             </section>
-
 
           </div>
 

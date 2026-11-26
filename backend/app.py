@@ -5140,8 +5140,25 @@ def run_notification_scheduler():
 
         total_created = 0
 
+        now = datetime.now(IST)
+        current_time = now.strftime("%H:%M")
+
         for user in users:
             user_id = user["id"]
+
+            settings = _ensure_user_reminder_settings(cursor, user_id)
+            reminder_time = settings.get("reminder_time") or "08:00:00"
+
+            if isinstance(reminder_time, timedelta):
+                scheduled_time = (
+                    datetime.min + reminder_time
+                ).strftime("%H:%M")
+            else:
+                scheduled_time = str(reminder_time)[:5]
+
+            if current_time < scheduled_time:
+                continue
+
             created = _generate_notifications_for_user(cursor, user_id)
             total_created += created
 

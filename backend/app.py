@@ -5118,6 +5118,7 @@ def _generate_notifications_for_user(cursor, user_id):
 # SCHEDULED NOTIFICATION ENDPOINT
 # -----------------------------------
 
+
 @app.route('/internal/run-notification-scheduler', methods=['POST'])
 def run_notification_scheduler():
     scheduler_secret = os.getenv("SCHEDULER_SECRET")
@@ -5139,9 +5140,11 @@ def run_notification_scheduler():
         users = cursor.fetchall() or []
 
         total_created = 0
+        processed_users = 0
 
         now = datetime.now(IST)
         current_time = now.strftime("%H:%M")
+        today = now.date()
 
         for user in users:
             user_id = user["id"]
@@ -5156,17 +5159,34 @@ def run_notification_scheduler():
             else:
                 scheduled_time = str(reminder_time)[:5]
 
+            # Wait until this user's configured reminder time.
             if current_time < scheduled_time:
                 continue
 
-            created = _generate_notifications_for_user(cursor, user_id)
+            # Reserve one scheduler run per user per day.
+            cursor.execute("""
+                INSERT IGNORE INTO notification_scheduler_runs
+                    (user_id, run_date)
+                VALUES (%s, %s)
+            """, (user_id, today))
+
+            # Skip if this user was already processed today.
+            if cursor.rowcount == 0:
+                continue
+
+            created = _generate_notifications_for_user(
+                cursor, user_id
+            )
+
             total_created += created
+            processed_users += 1
 
         connection.commit()
 
         return jsonify({
             "success": True,
             "users_checked": len(users),
+            "users_processed": processed_users,
             "notifications_created": total_created
         }), 200
 
@@ -5174,12 +5194,21 @@ def run_notification_scheduler():
         if connection:
             connection.rollback()
 
-        print("Scheduled notification error:", error, flush=True)
-        return jsonify({"success": False, "message": "Scheduler failed"}), 500
+        print(
+            "Scheduled notification error:",
+            error,
+            flush=True
+        )
+
+        return jsonify({
+            "success": False,
+            "message": "Scheduler failed"
+        }), 500
 
     finally:
         if cursor:
             cursor.close()
+
         if connection:
             connection.close()
 

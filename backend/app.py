@@ -1761,7 +1761,7 @@ def _build_product_prediction(cursor, product, user_id, today=None):
             latest_purchase = regular_purchases[-1]
             latest_features = make_features(latest_purchase, intervals)
             model = RandomForestRegressor(
-                n_estimators=200,
+                n_estimators=50,
                 max_depth=5,
                 min_samples_leaf=2,
                 random_state=42,
@@ -4699,13 +4699,13 @@ def register_fcm_token():
 # Local development endpoint; protect or remove before public deployment.
 # -----------------------------------
 
+
 @app.route('/send-test-notification', methods=['POST'])
 def send_test_notification():
     connection = None
     cursor = None
 
     try:
-        # Send only to a token belonging to the logged-in user.
         user_id = session.get('user_id')
 
         if not user_id:
@@ -4717,81 +4717,92 @@ def send_test_notification():
         connection = get_connection()
         cursor = connection.cursor()
 
+        # Get ALL registered devices for this user.
         cursor.execute(
             """
-            SELECT id, fcm_token
+            SELECT id, fcm_token, device_name
             FROM notification_tokens
             WHERE user_id = %s
             ORDER BY updated_at DESC, id DESC
-            LIMIT 1
             """,
             (user_id,)
         )
 
-        token_row = cursor.fetchone()
+        token_rows = cursor.fetchall() or []
 
-        if not token_row:
+        if not token_rows:
             return jsonify({
                 "success": False,
-                "message": "No registered FCM token found for this user"
+                "message": "No registered FCM tokens found"
             }), 404
 
-        token_id, fcm_token = token_row
+        sent_count = 0
+        failed_count = 0
+        failures = []
 
-        message = messaging.Message(
-            notification=messaging.Notification(
-                title="Home Needs Test",
-                body=(
-                    "Success! Your Home Needs push "
-                    "notifications are working."
+        for token_id, fcm_token, device_name in token_rows:
+            try:
+                message = messaging.Message(
+                    notification=messaging.Notification(
+                        title="Home Needs Test",
+                        body=(
+                            "Success! Your Home Needs push "
+                            "notifications are working."
+                        )
+                    ),
+                    token=fcm_token
                 )
-            ),
-            token=fcm_token
-        )
 
-        message_id = messaging.send(message)
+                message_id = messaging.send(message)
+                sent_count += 1
 
-        # Refresh the token's last-used time.
-        cursor.execute(
-            """
-            UPDATE notification_tokens
-            SET updated_at = NOW()
-            WHERE id = %s
-              AND user_id = %s
-            """,
-            (token_id, user_id)
-        )
-        connection.commit()
+                print(
+                    "Test notification sent:",
+                    device_name,
+                    message_id,
+                    flush=True
+                )
 
-        print(
-            "Test notification sent:",
-            message_id,
-            "for user:",
-            user_id
-        )
+            except Exception as token_error:
+                failed_count += 1
+
+                print(
+                    "FCM failed for device:",
+                    device_name,
+                    token_error,
+                    flush=True
+                )
+
+                failures.append({
+                    "device": device_name,
+                    "error": str(token_error)
+                })
 
         return jsonify({
-            "success": True,
-            "message": "Test notification sent successfully"
-        }), 200
+            "success": sent_count > 0,
+            "message": "Test notification process completed",
+            "total_devices": len(token_rows),
+            "sent": sent_count,
+            "failed": failed_count,
+            "failures": failures
+        }), 200 if sent_count > 0 else 500
 
     except Exception as error:
-        if connection:
-            connection.rollback()
-
         print(
             "Test notification error:",
-            error
+            error,
+            flush=True
         )
 
         return jsonify({
             "success": False,
-            "message": str(error)
+            "message": "Test notification failed"
         }), 500
 
     finally:
         if cursor:
             cursor.close()
+
         if connection:
             connection.close()
 

@@ -1,0 +1,19 @@
+
+name: Home Needs Notification Scheduler
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  run-notification-scheduler:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Call Home Needs scheduler
+        run: |
+          curl --fail --silent --show-error \
+            --request POST \
+            --url "${{ secrets.RENDER_BACKEND_URL }}/internal/run-notification-scheduler" \
+            --header "X-Scheduler-Secret: ${{ secrets.SCHEDULER_SECRET }}"

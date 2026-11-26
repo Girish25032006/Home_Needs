@@ -1,7 +1,8 @@
 
 from flask import Flask, request, jsonify, session
 from datetime import date, timedelta, datetime, timezone
-
+import os
+import secrets
 # Fixed Indian Standard Time (UTC+05:30); works on Windows without tzdata.
 IST = timezone(timedelta(hours=5, minutes=30), name="IST")
 import math
@@ -5111,6 +5112,60 @@ def _generate_notifications_for_user(cursor, user_id):
                 created_count += 1
 
     return created_count
+
+
+# -----------------------------------
+# SCHEDULED NOTIFICATION ENDPOINT
+# -----------------------------------
+
+@app.route('/internal/run-notification-scheduler', methods=['POST'])
+def run_notification_scheduler():
+    scheduler_secret = os.getenv("SCHEDULER_SECRET")
+    provided_secret = request.headers.get("X-Scheduler-Secret", "")
+
+    if not scheduler_secret or not secrets.compare_digest(
+        provided_secret, scheduler_secret
+    ):
+        return jsonify({"success": False, "message": "Unauthorized"}), 401
+
+    connection = None
+    cursor = None
+
+    try:
+        connection = get_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        cursor.execute("SELECT id FROM users ORDER BY id")
+        users = cursor.fetchall() or []
+
+        total_created = 0
+
+        for user in users:
+            user_id = user["id"]
+            created = _generate_notifications_for_user(cursor, user_id)
+            total_created += created
+
+        connection.commit()
+
+        return jsonify({
+            "success": True,
+            "users_checked": len(users),
+            "notifications_created": total_created
+        }), 200
+
+    except Exception as error:
+        if connection:
+            connection.rollback()
+
+        print("Scheduled notification error:", error, flush=True)
+        return jsonify({"success": False, "message": "Scheduler failed"}), 500
+
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
 
 
 @app.route('/notifications', methods=['GET'])

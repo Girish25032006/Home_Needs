@@ -43,3 +43,20 @@ yarn-error.log*
 # Temporary files
 *.tmp
 *.bak
+
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+backend/.env
+
+# Firebase Admin credentials
+backend/firebase-service-account.json
+**/firebase-service-account.json
+
+# Private keys
+*.key
+
+
+home-needs/android/app/google-services.json

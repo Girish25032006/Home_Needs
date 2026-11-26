@@ -2,9 +2,9 @@
 name: Home Needs Notification Scheduler
 
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
+  schedule:
+    - cron: "*/15 * * * *"
 
 jobs:
   run-notification-scheduler:
@@ -12,8 +12,11 @@ jobs:
 
     steps:
       - name: Call Home Needs scheduler
+        env:
+          BACKEND_URL: ${{ secrets.RENDER_BACKEND_URL }}
+          SCHEDULER_SECRET: ${{ secrets.SCHEDULER_SECRET }}
         run: |
           curl --fail --silent --show-error \
-            --request POST \
-            --url "${{ secrets.RENDER_BACKEND_URL }}/internal/run-notification-scheduler" \
-            --header "X-Scheduler-Secret: ${{ secrets.SCHEDULER_SECRET }}"
+            --max-time 120 \
+            -X POST "${BACKEND_URL}/internal/run-notification-scheduler" \
+            -H "X-Scheduler-Secret: ${SCHEDULER_SECRET}"

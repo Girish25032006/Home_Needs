@@ -4822,76 +4822,138 @@ def _notification_category(notification_type):
     return "Reminder"
 
 
+
 def _create_user_notification(
     cursor, user_id, product_id, notification_type, title, message
 ):
     """Save one user-scoped alert per product/type/day and send best-effort FCM."""
+
     today = datetime.now(IST).date()
 
-    # INSERT IGNORE is safe when two requests generate the same alert together.
-    # The matching unique key must include user_id (see SQL migration).
+    # Save notification once per product/type/day.
     cursor.execute("""
         INSERT IGNORE INTO notification_history
             (user_id, product_id, notification_type, title, message,
              is_read, notification_date)
         VALUES (%s, %s, %s, %s, %s, 0, %s)
-    """, (user_id, product_id, notification_type, title, message, today))
+    """, (
+        user_id,
+        product_id,
+        notification_type,
+        title,
+        message,
+        today
+    ))
 
-    # A duplicate means the alert already exists; do not send another push.
+    # Do not send duplicate push notifications.
     if cursor.rowcount == 0:
         return False
 
-    # Push delivery is best-effort. A stale FCM token is removed so it is not
-    # retried on every later notification. History remains saved regardless.
+    # Retrieve all registered devices belonging to this user.
     try:
         cursor.execute("""
             SELECT id, fcm_token
             FROM notification_tokens
             WHERE user_id = %s
         """, (user_id,))
+
         token_rows = cursor.fetchall() or []
 
-        for token_row in token_rows:
-            if isinstance(token_row, dict):
-                token_id = token_row.get("id")
-                token = token_row.get("fcm_token")
-            else:
-                token_id, token = token_row[0], token_row[1]
+    except Exception as token_error:
+        print(
+            "FCM token lookup failed:",
+            token_error,
+            flush=True
+        )
+        return True
 
-            if not token:
-                continue
+    for token_row in token_rows:
 
-            try:
-                push = messaging.Message(
-                    notification=messaging.Notification(title=title, body=message),
-                    data={
-                        "type": str(notification_type),
-                        "product_id": str(product_id)
-                    },
-                    token=token
-                )
-                messaging.send(push)
-            except Exception as push_error:
-                error_code = str(getattr(push_error, "code", "") or "")
-                error_text = str(push_error).lower()
-                token_is_invalid = (
-                    "registration-token-not-registered" in error_code
-                    or "invalid-registration-token" in error_code
-                    or "device unregistered" in error_text
-                    or "registration token is not a valid" in error_text
-                )
+        if isinstance(token_row, dict):
+            token_id = token_row.get("id")
+            token = token_row.get("fcm_token")
+        else:
+            token_id, token = token_row[0], token_row[1]
 
-                if token_is_invalid and token_id is not None:
+        if not token:
+            continue
+
+        try:
+            push = messaging.Message(
+                notification=messaging.Notification(
+                    title=title,
+                    body=message
+                ),
+                data={
+                    "type": str(notification_type),
+                    "product_id": str(product_id)
+                },
+                token=token
+            )
+
+            message_id = messaging.send(push)
+
+            print(
+                "FCM notification sent:",
+                user_id,
+                token_id,
+                message_id,
+                flush=True
+            )
+
+        except Exception as push_error:
+
+            error_code = str(
+                getattr(push_error, "code", "") or ""
+            ).lower()
+
+            error_text = str(push_error).lower()
+
+            normalized_error = (
+                error_text
+                .replace(" ", "")
+                .replace("_", "")
+            )
+
+            token_is_invalid = (
+                "registration-token-not-registered" in error_code
+                or "invalid-registration-token" in error_code
+                or "notregistered" in normalized_error
+                or "device unregistered" in error_text
+                or "registration token is not a valid" in error_text
+            )
+
+            if token_is_invalid and token_id is not None:
+
+                try:
                     cursor.execute("""
                         DELETE FROM notification_tokens
                         WHERE id = %s AND user_id = %s
                     """, (token_id, user_id))
-                    print("Removed unregistered FCM token for user:", user_id)
-                else:
-                    print("FCM notification delivery failed:", push_error)
 
-    except Exception as token_error:
-        print("FCM token lookup failed:", token_error)
+                    print(
+                        "Removed invalid FCM token:",
+                        token_id,
+                        "User:",
+                        user_id,
+                        flush=True
+                    )
+
+                except Exception as delete_error:
+                    print(
+                        "Could not remove invalid FCM token:",
+                        delete_error,
+                        flush=True
+                    )
+
+            else:
+                print(
+                    "FCM notification delivery failed:",
+                    "User:", user_id,
+                    "Device:", token_id,
+                    "Error:", push_error,
+                    flush=True
+                )
 
     return True
 

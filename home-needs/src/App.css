@@ -1040,3 +1040,104 @@ button { cursor: pointer; }
     padding-bottom: 100px !important;
   }
 }
+
+
+/* =========================================
+   MEAL & COOKING EXPANDABLE SIDEBAR GROUP
+   ========================================= */
+.sidebar-navigation {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #cfe5d2 transparent;
+}
+
+.sidebar-navigation::-webkit-scrollbar {
+  width: 5px;
+}
+
+.sidebar-navigation::-webkit-scrollbar-thumb {
+  background: #cfe5d2;
+  border-radius: 20px;
+}
+
+.meal-cooking-toggle {
+  margin-top: 2px;
+}
+
+.meal-cooking-chevron {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--green-800);
+  font-size: 13px;
+  line-height: 1;
+  transition: transform 0.22s ease;
+}
+
+.meal-cooking-chevron.open {
+  transform: rotate(180deg);
+}
+
+.meal-cooking-submenu {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: -1px 0 7px 27px;
+  padding: 5px 0 5px 12px;
+  border-left: 2px solid #b8dcbf;
+  animation: mealMenuOpen 0.2s ease;
+}
+
+.nav-subitem {
+  width: 100%;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: #29483b;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.nav-subitem:hover {
+  background: #edf9ee;
+  color: var(--green-800);
+}
+
+.nav-subitem.active {
+  background: #e3f6e5;
+  color: var(--green-950);
+  border-color: #c3e4c8;
+  font-weight: 800;
+}
+
+.nav-subitem-icon {
+  width: 23px;
+  flex: 0 0 23px;
+  display: inline-grid;
+  place-items: center;
+}
+
+@keyframes mealMenuOpen {
+  from { opacity: 0; transform: translateY(-5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 760px) {
+  .sidebar-navigation {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .meal-cooking-submenu {
+    margin-left: 25px;
+  }
+}

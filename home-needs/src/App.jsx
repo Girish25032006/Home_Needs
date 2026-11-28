@@ -2,9 +2,8 @@
 
 
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { Fragment, useState, useEffect, useCallback, useRef } from 'react'
 
-import { CalendarDays } from 'lucide-react';
 
 import { jsPDF } from 'jspdf'
 
@@ -236,6 +235,16 @@ function App() {
 
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
+
+  // Expand the grouped meal navigation by default.
+  const [mealCookingOpen, setMealCookingOpen] = useState(true)
+
+  // Reopen the group whenever one of its pages becomes active.
+  useEffect(() => {
+    if (['meals', 'meal-planner', 'cooking-prediction'].includes(page)) {
+      setMealCookingOpen(true)
+    }
+  }, [page])
 
 
 
@@ -3961,12 +3970,6 @@ function App() {
 
     },
 
-    {
-      id: 'cooking-prediction',
-      icon: '🍲',
-      label: 'Cooking-Based Prediction'
-    },
-
 
 
     {
@@ -3986,32 +3989,6 @@ function App() {
 
 
     },
-
-
-
-    {
-
-
-
-      id: 'meals',
-
-
-
-      icon: '🍽️',
-
-
-
-      label: 'Meals'
-
-
-
-    },
-
-    {
-  id: 'meal-planner',
-  icon: <CalendarDays size={20} />,
-  label: 'Meal Planner'
-},
 
 
 
@@ -4322,81 +4299,84 @@ function App() {
 
 
           {menuItems.map((item) => (
+            <Fragment key={item.id}>
+              <button
+                type="button"
+                className={`nav-item ${page === item.id ? 'active' : ''}`}
+                onClick={() => {
+                  setPage(item.id)
+                  closeMobileSidebar()
+                }}
+              >
+                <span className="nav-icon">{item.icon}</span>
+                <span className="nav-label">{item.label}</span>
+              </button>
 
+              {item.id === 'ai' && (
+                <>
+                  <button
+                    type="button"
+                    className={`nav-item meal-cooking-toggle ${
+                      ['meals', 'meal-planner', 'cooking-prediction'].includes(page)
+                        ? 'active'
+                        : ''
+                    }`}
+                    onClick={() => setMealCookingOpen((previous) => !previous)}
+                    aria-expanded={mealCookingOpen}
+                    aria-controls="meal-cooking-submenu"
+                  >
+                    <span className="nav-icon">🍲</span>
+                    <span className="nav-label">Meal &amp; Cooking</span>
+                    <span
+                      className={`meal-cooking-chevron ${mealCookingOpen ? 'open' : ''}`}
+                      aria-hidden="true"
+                    >
+                      ﹀
+                    </span>
+                  </button>
 
+                  {mealCookingOpen && (
+                    <div className="meal-cooking-submenu" id="meal-cooking-submenu">
+                      <button
+                        type="button"
+                        className={`nav-subitem ${page === 'meals' ? 'active' : ''}`}
+                        onClick={() => {
+                          setPage('meals')
+                          closeMobileSidebar()
+                        }}
+                      >
+                        <span className="nav-subitem-icon" aria-hidden="true">🍽️</span>
+                        <span>Meals</span>
+                      </button>
 
-            <button
+                      <button
+                        type="button"
+                        className={`nav-subitem ${page === 'meal-planner' ? 'active' : ''}`}
+                        onClick={() => {
+                          setPage('meal-planner')
+                          closeMobileSidebar()
+                        }}
+                      >
+                        <span className="nav-subitem-icon" aria-hidden="true">📅</span>
+                        <span>Meal Planner</span>
+                      </button>
 
-
-
-              key={item.id}
-
-
-
-              className={`nav-item ${
-
-
-
-                page === item.id ? 'active' : ''
-
-
-
-              }`}
-
-
-
-              onClick={() => {
-
-
-
-                setPage(item.id)
-
-
-
-                closeMobileSidebar()
-
-
-
-              }}
-
-
-
-            >
-
-
-
-              <span className="nav-icon">
-
-
-
-                {item.icon}
-
-
-
-              </span>
-
-
-
-
-
-
-
-              <span className="nav-label">
-
-
-
-                {item.label}
-
-
-
-              </span>
-
-
-
-            </button>
-
-
-
+                      <button
+                        type="button"
+                        className={`nav-subitem ${page === 'cooking-prediction' ? 'active' : ''}`}
+                        onClick={() => {
+                          setPage('cooking-prediction')
+                          closeMobileSidebar()
+                        }}
+                      >
+                        <span className="nav-subitem-icon" aria-hidden="true">🍲</span>
+                        <span>Cooking-Based Prediction</span>
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </Fragment>
           ))}
 
 

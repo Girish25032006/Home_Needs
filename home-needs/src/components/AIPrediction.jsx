@@ -1587,7 +1587,7 @@ function AIPrediction() {
 
               maxHeight: '88vh',
 
-              overflowY: 'auto'
+              overflow: 'hidden'
 
             }}
 

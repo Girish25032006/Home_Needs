@@ -413,6 +413,12 @@ def add_product():
             flush=True
         )
 
+        # Opening stock is a baseline, not a stock-reduction event. If it is
+        # already low, suppress the first low-stock alert for this product.
+        _sync_low_stock_state_after_stock_change(
+            cursor, user_id, product_id, quantity, initialize=True
+        )
+
         connection.commit()
         return {
             "message": "Product added successfully",
@@ -604,6 +610,11 @@ def update_product(product_id):
             return {
                 "message": "No changes detected. Product is already up to date."
             }, 200
+
+        _sync_low_stock_state_after_stock_change(
+            cursor, user_id, product_id, quantity
+        )
+
         # -------------------------------------------------
         # COMMIT
         # -------------------------------------------------
@@ -1166,6 +1177,11 @@ def add_purchase():
             quantity, unit_price, parsed_purchase_date, product_id, user_id
         ))
 
+        stock_after_purchase = current_stock + quantity
+        _sync_low_stock_state_after_stock_change(
+            cursor, user_id, product_id, stock_after_purchase
+        )
+
         connection.commit()
         return {
             "message": "Purchase saved successfully",
@@ -1324,6 +1340,9 @@ def add_consumption():
             UPDATE products SET quantity = %s
             WHERE id = %s AND user_id = %s
         """, (remaining_quantity, product_id, user_id))
+        _sync_low_stock_state_after_stock_change(
+            cursor, user_id, product_id, remaining_quantity
+        )
         connection.commit()
         return {
             "message": "Expired-item exception recorded" if is_expired else "Consumption recorded successfully",
@@ -1450,6 +1469,9 @@ def discard_expired_stock():
             UPDATE products SET quantity = %s
             WHERE id = %s AND user_id = %s
         """, (stock_after, product_id, user_id))
+        _sync_low_stock_state_after_stock_change(
+            cursor, user_id, product_id, stock_after
+        )
         connection.commit()
         return {"message": "Discarded stock recorded successfully",
                 "wastage_id": wastage_id, "remaining_quantity": stock_after}, 201
@@ -4483,14 +4505,17 @@ def cook_meal(meal_id):
                 user_id
             ))
 
+            remaining_stock = float(product['quantity'] or 0) - qty
+            _sync_low_stock_state_after_stock_change(
+                cursor, user_id, pid, remaining_stock
+            )
+
             consumed.append({
                 "product_id": pid,
                 "product_name": product['product_name'],
                 "quantity_used": qty,
                 "unit": product['unit'],
-                "remaining_quantity": (
-                    float(product['quantity']) - qty
-                )
+                "remaining_quantity": remaining_stock
             })
 
         # -----------------------------------
@@ -4987,6 +5012,82 @@ def _ensure_user_reminder_settings(cursor, user_id):
         LIMIT 1
     """, (user_id,))
     return cursor.fetchone()
+
+
+def _sync_low_stock_state_after_stock_change(
+    cursor, user_id, product_id, new_quantity, initialize=False
+):
+    """
+    Keep the low-stock episode state in sync with inventory changes.
+
+    A product created already below its threshold is marked active without
+    sending an alert. An increase above the threshold rearms the next
+    low-stock episode. Decreases are left for the notification scheduler,
+    which sends one alert when it finds an inactive state below threshold.
+    Supports both tuple and dictionary cursors used throughout this file.
+    """
+    try:
+        new_quantity = float(new_quantity or 0)
+    except (TypeError, ValueError):
+        return
+
+    # Ensure every user has the default reminder row before reading the
+    # effective threshold. Product-level settings override user settings.
+    _ensure_user_reminder_settings(cursor, user_id)
+    cursor.execute("""
+        SELECT
+            COALESCE(prs.low_stock_threshold, rs.low_stock_threshold)
+                AS effective_threshold
+        FROM reminder_settings rs
+        LEFT JOIN product_reminder_settings prs
+            ON prs.product_id = %s AND prs.user_id = rs.user_id
+        WHERE rs.user_id = %s
+        ORDER BY rs.id DESC
+        LIMIT 1
+    """, (product_id, user_id))
+    threshold_row = cursor.fetchone()
+    if not threshold_row:
+        return
+
+    if isinstance(threshold_row, dict):
+        threshold = threshold_row.get("effective_threshold")
+    else:
+        threshold = threshold_row[0]
+
+    try:
+        threshold = float(threshold or 0)
+    except (TypeError, ValueError):
+        threshold = 0
+
+    cursor.execute("""
+        SELECT id, is_active
+        FROM notification_states
+        WHERE user_id = %s AND product_id = %s
+          AND notification_type = 'low_stock'
+        LIMIT 1
+    """, (user_id, product_id))
+    state = cursor.fetchone()
+
+    if initialize and new_quantity <= threshold:
+        # Suppress the scheduler's first alert for opening stock that was
+        # already low when the product was created. No notification is sent.
+        if not state:
+            cursor.execute("""
+                INSERT INTO notification_states
+                    (user_id, product_id, notification_type, is_active, last_notified_at)
+                VALUES (%s, %s, 'low_stock', 1, NOW())
+            """, (user_id, product_id))
+        return
+
+    if new_quantity > threshold and state:
+        active = state.get("is_active") if isinstance(state, dict) else state[1]
+        state_id = state.get("id") if isinstance(state, dict) else state[0]
+        if active:
+            cursor.execute("""
+                UPDATE notification_states
+                SET is_active = 0
+                WHERE id = %s AND user_id = %s
+            """, (state_id, user_id))
 
 
 def _generate_notifications_for_user(cursor, user_id):

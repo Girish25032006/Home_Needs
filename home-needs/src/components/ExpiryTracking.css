@@ -4747,9 +4747,9 @@
 
 
   .quick-actions-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+  }
 
 
   .quick-action-button { min-height: 62px; flex-direction: row; align-items: center; padding: 10px; }
@@ -5798,5 +5798,34 @@
   .expiry-tracking .expiry-restore-button {
     min-height: 36px;
     padding: 0 12px;
+  }
+}
+
+
+/* Quick Actions: readable labels on narrow mobile screens */
+.expiry-tracking .quick-action-button {
+  min-width: 0;
+}
+
+.expiry-tracking .quick-action-button > span:last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.expiry-tracking .quick-action-button strong,
+.expiry-tracking .quick-action-button small {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+@media (max-width: 700px) {
+  .expiry-tracking .quick-actions-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .expiry-tracking .quick-action-button {
+    min-height: 66px;
+    padding: 11px 13px;
+    gap: 12px;
   }
 }

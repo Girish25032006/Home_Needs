@@ -78,6 +78,7 @@ import MealPlanner from './components/MealPlanner/MealPlanner'
 
 
 import './ShoppingList.css'
+import './ShoppingListDialogs.css'
 import AdminImageGallery from './components/AdminImageGallery'
 import AdminIngredientManagement from './components/AdminIngredientManagement'
 import MealImageGallery from './components/MealImageGallery'
@@ -195,6 +196,8 @@ function App() {
   const [productCatalog, setProductCatalog] = useState([])
 
   const [showAddShoppingModal, setShowAddShoppingModal] = useState(false)
+  // Product selected from another module (for example, Expiry Tracking).
+  const [shoppingProductToAdd, setShoppingProductToAdd] = useState(null)
 
 
 
@@ -207,6 +210,14 @@ function App() {
 
 
   const [showShareModal, setShowShareModal] = useState(false)
+  const [shoppingConfirm, setShoppingConfirm] = useState(null)
+  const [shoppingNotice, setShoppingNotice] = useState(null)
+
+  useEffect(() => {
+    if (!shoppingNotice) return
+    const timer = window.setTimeout(() => setShoppingNotice(null), 3500)
+    return () => window.clearTimeout(timer)
+  }, [shoppingNotice])
 
 
 
@@ -236,13 +247,18 @@ function App() {
 
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
-  // Expand the grouped meal navigation by default.
+  // Expand the grouped navigation sections by default.
   const [mealCookingOpen, setMealCookingOpen] = useState(true)
+  const [adminManagementOpen, setAdminManagementOpen] = useState(true)
 
-  // Reopen the group whenever one of its pages becomes active.
+  // Reopen the relevant group whenever one of its pages becomes active.
   useEffect(() => {
     if (['meals', 'meal-planner', 'cooking-prediction'].includes(page)) {
       setMealCookingOpen(true)
+    }
+
+    if (['admin-ingredients', 'admin-images', 'meal-images'].includes(page)) {
+      setAdminManagementOpen(true)
     }
   }, [page])
 
@@ -306,54 +322,91 @@ function App() {
 
     const handleClearExpiringProductFilter = () => {
 
-
-
       setExpiringProduct(null)
 
-
-
     }
 
+    // Open the existing Shopping List modal for a product selected in Expiry Tracking.
+    const handleAddExpiryProductToShoppingList = (event) => {
+      const detail = event.detail || {}
+      const productId =
+        detail.productId ??
+        detail.product_id ??
+        detail.id ??
+        null
 
+      if (!productId) {
+        console.warn(
+          'Expiry Tracking requested a Shopping List item without a product ID.',
+          detail
+        )
+        return
+      }
 
-
-
-
+      setShoppingProductToAdd(String(productId))
+      setPage('shopping')
+      setShowAddShoppingModal(true)
+    }
 
     window.addEventListener('find-meals-for-product', handleFindMealsForProduct)
-
-
-
     window.addEventListener('clear-expiring-product-filter', handleClearExpiringProductFilter)
-
-
-
-
-
-
+    window.addEventListener(
+      'add-product-to-shopping-list',
+      handleAddExpiryProductToShoppingList
+    )
 
     return () => {
-
-
-
       window.removeEventListener('find-meals-for-product', handleFindMealsForProduct)
-
-
-
       window.removeEventListener('clear-expiring-product-filter', handleClearExpiringProductFilter)
-
-
-
+      window.removeEventListener(
+        'add-product-to-shopping-list',
+        handleAddExpiryProductToShoppingList
+      )
     }
-
-
-
   }, [])
 
 
 
 
 
+
+
+
+
+  // Handle navigation requests sent by the Analytics Dashboard buttons.
+  // Keep navigation inside the existing App page state so the sidebar
+  // and mobile navigation continue to work normally.
+  useEffect(() => {
+    const handleNavigateToRecommendations = () => {
+      setPage('recommendations')
+      setSidebarOpen(false)
+    }
+
+    const handleNavigateToProducts = () => {
+      setPage('products')
+      setSidebarOpen(false)
+    }
+
+    window.addEventListener(
+      'navigate-to-recommendations',
+      handleNavigateToRecommendations
+    )
+    window.addEventListener(
+      'navigate-to-products',
+      handleNavigateToProducts
+    )
+
+    return () => {
+      window.removeEventListener(
+        'navigate-to-recommendations',
+        handleNavigateToRecommendations
+      )
+      window.removeEventListener(
+        'navigate-to-products',
+        handleNavigateToProducts
+      )
+    }
+  }, [])
 
 
   // Check whether a user already has an active Flask session.
@@ -2116,225 +2169,43 @@ function App() {
 
 
 
-  // Use the device's native share sheet when available.
-
-
-
+  // Share the shopping list using native sharing where available.
   const handleNativeShare = async () => {
-
-
-
     const message = buildShoppingMessage()
-
-
-
-
-
-
-
-    if (navigator.share) {
-
-
-
-      try {
-
-
-
-        await navigator.share({
-
-
-
-          title: '🏡 HomyCare – Shopping List',
-
-
-
-          text: message
-
-
-
-        })
-
-
-
-      } catch (error) {
-
-
-
-        if (error?.name !== 'AbortError') {
-
-
-
-          console.error(
-
-
-
-            'Native share error:',
-
-
-
-            error
-
-
-
-          )
-
-
-
-        }
-
-
-
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'HomyCare - Shopping List', text: message })
+        setShowShareModal(false)
+        return
       }
-
-
-
-
-
-
-
-      return
-
-
-
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(message)
+        setShowShareModal(false)
+        setShoppingNotice({ type: 'success', message: 'Shopping list copied. Paste it into any app to share.' })
+        return
+      }
+      throw new Error('Sharing and clipboard are not available in this browser.')
+    } catch (error) {
+      if (error?.name === 'AbortError') return
+      console.error('Native share error:', error)
+      setShoppingNotice({ type: 'error', message: error?.message || 'Unable to share the shopping list.' })
     }
-
-
-
-
-
-
-
-    handleWhatsAppShare()
-
-
-
   }
-
-
-
-
-
-
-
-  // Direct WhatsApp sharing.
-
-
 
   const handleWhatsAppShare = () => {
-
-
-
     const message = buildShoppingMessage()
-
-
-
-
-
-
-
-    const whatsappUrl =
-
-
-
-      `https\\://wa.me/?text=${encodeURIComponent(message)}`
-
-
-
-
-
-
-
-    window.open(
-
-
-
-      whatsappUrl,
-
-
-
-      '\\\_blank',
-
-
-
-      'noopener,noreferrer'
-
-
-
-    )
-
-
-
-
-
-
-
+    const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`
+    window.open(whatsappUrl, '_blank')
     setShowShareModal(false)
-
-
-
   }
-
-
-
-
-
-
-
-  // Email sharing.
-
-
 
   const handleEmailShare = () => {
-
-
-
     const message = buildShoppingMessage()
-
-
-
-    const subject =
-
-
-
-      '🏡 HomyCare – Shopping List'
-
-
-
-
-
-
-
-    const mailto =
-
-
-
-      `mailto:?subject=${encodeURIComponent(subject)}` +
-
-
-
-      `&body=${encodeURIComponent(message)}`
-
-
-
-
-
-
-
+    const subject = 'HomyCare - Shopping List'
+    const mailto = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`
     window.location.href = mailto
-
-
-
     setShowShareModal(false)
-
-
-
   }
-
-
-
-
-
-
 
   // Download the pending list as a professional PDF.
 
@@ -3672,194 +3543,38 @@ function App() {
 
 
 
-  // Delete all Shopping List records
-
-
-
-  const handleDeleteAll = async () => {
-
-
-
+  // Ask for confirmation before deleting every shopping-list record.
+  const handleDeleteAll = () => {
     if (shoppingItems.length === 0) {
-
-
-
-      alert('Shopping List is already empty.')
-
-
-
+      setShoppingNotice({ type: 'info', message: 'Your Shopping List is already empty.' })
       return
-
-
-
     }
-
-
-
-
-
-
-
-    const confirmDelete = window.confirm(
-
-
-
-      'Are you sure you want to delete ALL Shopping List records? This cannot be undone.'
-
-
-
-    )
-
-
-
-
-
-
-
-    if (!confirmDelete) {
-
-
-
-      return
-
-
-
-    }
-
-
-
-
-
-
-
-    setShoppingLoading(true)
-
-
-
-    setShoppingError('')
-
-
-
-
-
-
-
-    try {
-
-
-
-      // Delete each record using the existing Flask DELETE endpoint
-
-
-
-      for (const item of shoppingItems) {
-
-
-
-        const response = await fetch(
-
-
-
-          `${API_URL}/shopping-list/${item.id}`,
-
-
-
-          { method: 'DELETE', credentials: 'include' }
-
-
-
-        )
-
-
-
-
-
-
-
-        if (!response.ok) {
-
-
-
-          throw new Error(`Could not delete shopping list record ${item.id}`)
-
-
-
+    setShoppingConfirm({
+      title: 'Delete entire shopping list?',
+      message: `You are about to delete all ${shoppingItems.length} shopping-list records. This action cannot be undone.`,
+      confirmLabel: 'Delete All',
+      onConfirm: async () => {
+        setShoppingLoading(true)
+        setShoppingError('')
+        try {
+          for (const item of shoppingItems) {
+            const response = await fetch(`${API_URL}/shopping-list/${item.id}`, { method: 'DELETE', credentials: 'include' })
+            if (!response.ok) throw new Error(`Could not delete shopping list record ${item.id}`)
+          }
+          setShoppingItems([])
+          setPurchased([])
+          setSelectedShoppingItem(null)
+          await fetchShoppingList()
+          setShoppingNotice({ type: 'success', message: 'All shopping-list items were deleted successfully.' })
+        } catch (error) {
+          console.error('Delete all error:', error)
+          setShoppingError('Unable to delete all records. Please refresh the Shopping List and try again.')
+          await fetchShoppingList()
+        } finally {
+          setShoppingLoading(false)
         }
-
-
-
-      }
-
-
-
-
-
-
-
-      setShoppingItems([])
-
-
-
-      setPurchased([])
-
-
-
-      setSelectedShoppingItem(null)
-
-
-
-
-
-
-
-      alert('All Shopping List records deleted successfully!')
-
-
-
-
-
-
-
-      await fetchShoppingList()
-
-
-
-    } catch (error) {
-
-
-
-      console.error('Delete all error:', error)
-
-
-
-      setShoppingError(
-
-
-
-        'Unable to delete all records. Please refresh the Shopping List and try again.'
-
-
-
-      )
-
-
-
-      await fetchShoppingList()
-
-
-
-    } finally {
-
-
-
-      setShoppingLoading(false)
-
-
-
-    }
-
-
-
+      },
+    })
   }
 
 
@@ -3904,7 +3619,7 @@ function App() {
 
 
 
-      label: 'Products'
+      label: 'Inventory'
 
 
 
@@ -4054,27 +3769,6 @@ function App() {
 
 
     },
-    ...(user?.role === 'admin'
-  ? [{
-      id: 'admin-ingredients',
-      icon: '🥬',
-      label: 'Ingredient Management',
-    }]
-  : []),
-    ...(user?.role === 'admin'
-  ? [{
-      id: 'admin-images',
-      icon: '🛡️',
-      label: 'Admin Image Gallery',
-    }]
-  : []),
-    ...(user?.role === 'admin'
-  ? [{
-      id: 'meal-images',
-      icon: '🍲',
-      label: 'Add Meal Image',
-    }]
-  : [])
 
 
 
@@ -4376,6 +4070,71 @@ function App() {
                   )}
                 </>
               )}
+
+              {user?.role === 'admin' && item.id === 'analytics' && (
+                <>
+                  <button
+                    type="button"
+                    className={`nav-item meal-cooking-toggle ${
+                      ['admin-ingredients', 'admin-images', 'meal-images'].includes(page)
+                        ? 'active'
+                        : ''
+                    }`}
+                    onClick={() => setAdminManagementOpen((previous) => !previous)}
+                    aria-expanded={adminManagementOpen}
+                    aria-controls="admin-management-submenu"
+                  >
+                    <span className="nav-icon">🛡️</span>
+                    <span className="nav-label">Admin &amp; Management</span>
+                    <span
+                      className={`meal-cooking-chevron ${adminManagementOpen ? 'open' : ''}`}
+                      aria-hidden="true"
+                    >
+                      ﹀
+                    </span>
+                  </button>
+
+                  {adminManagementOpen && (
+                    <div className="meal-cooking-submenu" id="admin-management-submenu">
+                      <button
+                        type="button"
+                        className={`nav-subitem ${page === 'admin-ingredients' ? 'active' : ''}`}
+                        onClick={() => {
+                          setPage('admin-ingredients')
+                          closeMobileSidebar()
+                        }}
+                      >
+                        <span className="nav-subitem-icon" aria-hidden="true">🥬</span>
+                        <span>Ingredient Management</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`nav-subitem ${page === 'admin-images' ? 'active' : ''}`}
+                        onClick={() => {
+                          setPage('admin-images')
+                          closeMobileSidebar()
+                        }}
+                      >
+                        <span className="nav-subitem-icon" aria-hidden="true">🖼️</span>
+                        <span>Admin Image Gallery</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`nav-subitem ${page === 'meal-images' ? 'active' : ''}`}
+                        onClick={() => {
+                          setPage('meal-images')
+                          closeMobileSidebar()
+                        }}
+                      >
+                        <span className="nav-subitem-icon" aria-hidden="true">🍲</span>
+                        <span>Add Meal Image</span>
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
             </Fragment>
           ))}
 
@@ -4441,7 +4200,7 @@ function App() {
 
 
 
-            <span className="nav-label">Add Product</span>
+            <span className="nav-label">Add Inventory</span>
 
 
 
@@ -5677,7 +5436,7 @@ function App() {
 
 
 
-                <h1>➕ Add Product</h1>
+                <h1>➕ Add Inventory</h1>
 
 
 
@@ -6524,117 +6283,22 @@ function App() {
 
 
 
-                                          onClick={async () => {
-
-
-
-                                            const confirmed = window.confirm(
-
-
-
-                                              `Remove ${item.product_name} from the shopping list?`
-
-
-
-                                            )
-
-
-
-
-
-
-
-                                            if (!confirmed) return
-
-
-
-
-
-
-
-                                            try {
-
-
-
-                                              const response = await fetch(
-
-
-
-                                                `${API_URL}/shopping-list/${item.id}`,
-
-
-
-                                                {
-
-
-
-                                                  method: 'DELETE',
-
-
-
-                                                  credentials: 'include'
-
-
-
-                                                }
-
-
-
-                                              )
-
-
-
-
-
-
-
-                                              if (!response.ok) {
-
-
-
-                                                throw new Error('Delete failed')
-
-
-
+                                          onClick={() => setShoppingConfirm({
+                                            title: 'Remove this product?',
+                                            message: `Remove ${item.product_name} from your shopping list?`,
+                                            confirmLabel: 'Remove',
+                                            onConfirm: async () => {
+                                              try {
+                                                const response = await fetch(`${API_URL}/shopping-list/${item.id}`, { method: 'DELETE', credentials: 'include' })
+                                                if (!response.ok) throw new Error('Delete failed')
+                                                await fetchShoppingList()
+                                                setShoppingNotice({ type: 'success', message: `${item.product_name} was removed from your shopping list.` })
+                                              } catch (error) {
+                                                console.error('Delete shopping item error:', error)
+                                                setShoppingError('Unable to remove this shopping item.')
                                               }
-
-
-
-
-
-
-
-                                              await fetchShoppingList()
-
-
-
-                                            } catch (error) {
-
-
-
-                                              console.error('Delete shopping item error:', error)
-
-
-
-                                              setShoppingError(
-
-
-
-                                                'Unable to remove this shopping item.'
-
-
-
-                                              )
-
-
-
-                                            }
-
-
-
-                                          }}
-
-
+                                            },
+                                          })}
 
                                           aria-label={`Delete ${item.product_name}`}
 
@@ -6779,6 +6443,28 @@ function App() {
 
 
 
+
+                {shoppingConfirm && (
+                  <div className="shopping-dialog-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setShoppingConfirm(null) }}>
+                    <section className="shopping-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="shopping-confirm-title">
+                      <div className="shopping-dialog-icon">?</div>
+                      <h2 id="shopping-confirm-title">{shoppingConfirm.title}</h2>
+                      <p>{shoppingConfirm.message}</p>
+                      <div className="shopping-dialog-actions">
+                        <button type="button" className="shopping-dialog-cancel" onClick={() => setShoppingConfirm(null)}>Cancel</button>
+                        <button type="button" className="shopping-dialog-danger" onClick={async () => { const action = shoppingConfirm.onConfirm; setShoppingConfirm(null); await action?.() }}>{shoppingConfirm.confirmLabel || 'Confirm'}</button>
+                      </div>
+                    </section>
+                  </div>
+                )}
+
+                {shoppingNotice && (
+                  <div className={`shopping-toast ${shoppingNotice.type || 'success'}`} role="status" aria-live="polite">
+                    <span className="shopping-toast-icon">{shoppingNotice.type === 'error' ? '!' : shoppingNotice.type === 'info' ? 'i' : '✓'}</span>
+                    <span className="shopping-toast-message">{shoppingNotice.message}</span>
+                    <button type="button" className="shopping-toast-close" onClick={() => setShoppingNotice(null)} aria-label="Dismiss notification">×</button>
+                  </div>
+                )}
 
                 {showShareModal && (
 
@@ -7651,11 +7337,15 @@ function App() {
                           {showAddShoppingModal && (
                 <AddToShoppingList
                   products={productCatalog}
-                  onClose={() => setShowAddShoppingModal(false)}
+                  initialProductId={shoppingProductToAdd}
+                  onClose={() => {
+                    setShowAddShoppingModal(false)
+                    setShoppingProductToAdd(null)
+                  }}
                   onAdded={async () => {
                     await fetchShoppingList()
-                    setShowAddShoppingModal(false)
                   }}
+                  onNotify={message => setShoppingNotice({ type: 'success', message })}
                 />
               )}
 

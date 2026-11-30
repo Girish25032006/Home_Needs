@@ -6,7 +6,11 @@ function AnalyticsDashboard() {
   const [analytics, setAnalytics] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [range, setRange] = useState('5 months')
+  const [historyMonth, setHistoryMonth] = useState(() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}` })
+  const [history, setHistory] = useState(null)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState('')
+  const [monthMenuOpen, setMonthMenuOpen] = useState(false)
 
   useEffect(() => {
     const fetchAnalytics = async () => {
@@ -36,6 +40,38 @@ function AnalyticsDashboard() {
 
     fetchAnalytics()
   }, [])
+
+
+  useEffect(() => {
+    let cancelled = false
+    const fetchMonthlyHistory = async () => {
+      try {
+        setHistoryLoading(true)
+        setHistoryError('')
+        const response = await fetch(`${API_URL}/analytics/monthly-history?month=${historyMonth}`, {
+          credentials: 'include',
+        })
+        if (!response.ok) throw new Error('Unable to load this month')
+        const data = await response.json()
+        if (!cancelled) setHistory(data)
+      } catch (err) {
+        console.error('Monthly history error:', err)
+        if (!cancelled) setHistoryError('Could not load monthly history. Please try again.')
+      } finally {
+        if (!cancelled) setHistoryLoading(false)
+      }
+    }
+    fetchMonthlyHistory()
+    return () => { cancelled = true }
+  }, [historyMonth])
+
+  const monthOptions = Array.from({ length: 12 }, (_, index) => {
+    const dateValue = new Date()
+    dateValue.setDate(1)
+    dateValue.setMonth(dateValue.getMonth() - index)
+    const value = `${dateValue.getFullYear()}-${String(dateValue.getMonth() + 1).padStart(2, '0')}`
+    return { value, label: dateValue.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) }
+  })
 
   const money = value =>
     `₹${Number(value || 0).toLocaleString('en-IN', {
@@ -172,16 +208,10 @@ function AnalyticsDashboard() {
           </div>
         </div>
 
-        <label className="analytics-range">
+        <div className="analytics-range" aria-label="Analytics date range">
           <span aria-hidden="true">📅</span>
-          <select
-            value={range}
-            onChange={event => setRange(event.target.value)}
-            aria-label="Analytics date range"
-          >
-            <option value="5 months">Last 5 months</option>
-          </select>
-        </label>
+          <span>Last 5 months</span>
+        </div>
       </header>
 
       {/* Summary cards */}
@@ -454,52 +484,37 @@ function AnalyticsDashboard() {
           </div>
         </article>
 
-        <article className="analytics-insight">
-          <div className="insight-topline">
-            <div className="insight-icon">💡</div>
-            <div className="insight-heading">
-              <h2>Household Insight</h2>
-              <span>AI</span>
-            </div>
+        
+      </section>
+
+      {/* Monthly household history */}
+      <section className="monthly-history-section">
+        <div className="monthly-history-heading">
+          <div>
+            <div className="section-title"><span>🗓️</span><h2>Monthly History</h2></div>
+            <p>Review your household activity month by month</p>
           </div>
-
-          <p className="insight-main-text">
-            {insightText()}
-            {products.length > 0 && (
-              <>
-                {' '}
-                Your most frequently purchased product is{' '}
-                <strong>{products[0].product_name}</strong>. Keep tracking your
-                purchases to get better recommendations.
-              </>
-            )}
-          </p>
-
-          <div className="quick-tip-box">
-            <span className="quick-tip-icon">🌿</span>
-            <div>
-              <strong>Quick Tip</strong>
-              <p>
-                Plan your shopping around household needs and check your
-                existing stock before buying more.
-              </p>
-            </div>
+          <div className="month-picker-wrap">
+            <button type="button" className="month-picker-button" aria-expanded={monthMenuOpen} onClick={() => setMonthMenuOpen(open => !open)}>
+              <span>📅</span><span>{monthOptions.find(item => item.value === historyMonth)?.label || historyMonth}</span><span className="month-picker-chevron">⌄</span>
+            </button>
+            {monthMenuOpen && <div className="month-picker-menu" role="listbox" aria-label="Choose month">
+              {monthOptions.map(item => <button type="button" role="option" aria-selected={historyMonth === item.value} className={historyMonth === item.value ? 'month-picker-option selected' : 'month-picker-option'} key={item.value} onClick={() => { setHistoryMonth(item.value); setMonthMenuOpen(false) }}>
+                <span>{item.label}</span>{historyMonth === item.value && <span>✓</span>}
+              </button>)}
+            </div>}
           </div>
-
-          <button
-            type="button"
-            className="insight-recommendations-button"
-            onClick={openRecommendations}
-          >
-            View Recommendations <span>→</span>
-          </button>
-
-          <div className="insight-house-art" aria-hidden="true">
-            <span>🌳</span>
-            <span>🏡</span>
-            <span>🌿</span>
+        </div>
+        {historyLoading ? <div className="monthly-history-state">Loading monthly history...</div> : historyError ? <div className="monthly-history-state history-error">{historyError}</div> : history && <>
+          <div className="monthly-history-grid">
+            <article className="monthly-history-card history-spending"><span>₹</span><div><small>Total spending</small><strong>{money(history.spending)}</strong><em>{history.purchase_count} purchase records</em></div></article>
+            <article className="monthly-history-card"><span>🛒</span><div><small>Products purchased</small><strong>{history.purchased_quantity}</strong><em>{history.purchase_count} records</em></div></article>
+            <article className="monthly-history-card"><span>📦</span><div><small>Consumption</small><strong>{history.quantity_consumed}</strong><em>{history.consumption_count} records</em></div></article>
+            <article className="monthly-history-card"><span>🍲</span><div><small>Cooking activity</small><strong>{history.cooking_count}</strong><em>{history.servings} servings · {history.unique_recipes} recipes</em></div></article>
+            <article className="monthly-history-card history-wastage"><span>♻️</span><div><small>Wastage</small><strong>{history.quantity_wasted}</strong><em>{history.wastage_count} discard records</em></div></article>
           </div>
-        </article>
+          <p className="monthly-history-footnote">Quantities are shown in their recorded units and are not combined across different units.</p>
+        </>}
       </section>
 
       {/* Cooking Pattern Analysis */}

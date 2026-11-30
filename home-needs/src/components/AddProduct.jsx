@@ -1,9 +1,165 @@
-
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Html5Qrcode } from 'html5-qrcode'
 import API_URL from '../api'
 import './AddProduct.css'
+
+function CustomSelect({ id, label, value, options, onChange, placeholder, required = false }) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef(null)
+
+  useEffect(() => {
+    const closeOutside = (event) => {
+      if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false)
+    }
+    const closeEscape = (event) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', closeOutside)
+    document.addEventListener('touchstart', closeOutside)
+    document.addEventListener('keydown', closeEscape)
+    return () => {
+      document.removeEventListener('mousedown', closeOutside)
+      document.removeEventListener('touchstart', closeOutside)
+      document.removeEventListener('keydown', closeEscape)
+    }
+  }, [])
+
+  return (
+    <div className="add-product-custom-select" ref={rootRef}>
+      <button
+        id={id}
+        type="button"
+        className={`add-product-select-trigger ${open ? 'is-open' : ''} ${!value ? 'is-placeholder' : ''}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-required={required}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span>{value || placeholder || `Select ${label.toLowerCase()}`}</span>
+        <span className="add-product-select-chevron" aria-hidden="true">⌄</span>
+      </button>
+      {open && (
+        <div className="add-product-select-menu" role="listbox" aria-label={label}>
+          {options.map((option) => {
+            const optionValue = typeof option === 'string' ? option : option.value
+            const optionLabel = typeof option === 'string' ? option : option.label
+            return (
+              <button
+                type="button"
+                role="option"
+                aria-selected={value === optionValue}
+                className={`add-product-select-option ${value === optionValue ? 'selected' : ''}`}
+                key={optionValue}
+                onClick={() => {
+                  onChange(optionValue)
+                  setOpen(false)
+                }}
+              >
+                <span>{optionLabel}</span>
+                {value === optionValue && <span aria-hidden="true">✓</span>}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function CustomDatePicker({ id, value, onChange, min, placeholder = 'Select date' }) {
+  const [open, setOpen] = useState(false)
+  const initialDate = value ? new Date(`${value}T12:00:00`) : new Date()
+  const [viewMonth, setViewMonth] = useState(new Date(initialDate.getFullYear(), initialDate.getMonth(), 1))
+  const rootRef = useRef(null)
+
+  useEffect(() => {
+    if (value) {
+      const date = new Date(`${value}T12:00:00`)
+      setViewMonth(new Date(date.getFullYear(), date.getMonth(), 1))
+    }
+  }, [value])
+
+  useEffect(() => {
+    const closeOutside = (event) => {
+      if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false)
+    }
+    const closeEscape = (event) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', closeOutside)
+    document.addEventListener('touchstart', closeOutside)
+    document.addEventListener('keydown', closeEscape)
+    return () => {
+      document.removeEventListener('mousedown', closeOutside)
+      document.removeEventListener('touchstart', closeOutside)
+      document.removeEventListener('keydown', closeEscape)
+    }
+  }, [])
+
+  const year = viewMonth.getFullYear()
+  const month = viewMonth.getMonth()
+  const firstDay = new Date(year, month, 1).getDay()
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const cells = [...Array(firstDay).fill(null), ...Array.from({ length: daysInMonth }, (_, index) => index + 1)]
+  while (cells.length % 7) cells.push(null)
+  const minDate = min ? new Date(`${min}T00:00:00`) : null
+  const formatted = value
+    ? new Date(`${value}T12:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+    : ''
+
+  const changeMonth = (amount) => setViewMonth(new Date(year, month + amount, 1))
+  const chooseDay = (day) => {
+    const date = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    onChange(date)
+    setOpen(false)
+  }
+
+  return (
+    <div className="add-product-date-picker" ref={rootRef}>
+      <button
+        id={id}
+        type="button"
+        className={`add-product-date-trigger ${!value ? 'is-placeholder' : ''}`}
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span>{formatted || placeholder}</span>
+        <span aria-hidden="true">▦</span>
+      </button>
+      {open && (
+        <div className="add-product-calendar" role="dialog" aria-label="Choose date">
+          <div className="add-product-calendar-header">
+            <button type="button" onClick={() => changeMonth(-1)} aria-label="Previous month">‹</button>
+            <strong>{viewMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</strong>
+            <button type="button" onClick={() => changeMonth(1)} aria-label="Next month">›</button>
+          </div>
+          <div className="add-product-calendar-grid">
+            {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((day) => <span className="weekday" key={day}>{day}</span>)}
+            {cells.map((day, index) => {
+              if (!day) return <span className="empty-day" key={`empty-${index}`} />
+              const date = new Date(year, month, day)
+              const disabled = Boolean(minDate && date < minDate)
+              const dateValue = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+              return (
+                <button
+                  type="button"
+                  key={dateValue}
+                  disabled={disabled}
+                  className={value === dateValue ? 'selected' : ''}
+                  onClick={() => chooseDay(day)}
+                >{day}</button>
+              )
+            })}
+          </div>
+          <div className="add-product-calendar-footer">
+            <button type="button" onClick={() => { onChange(''); setOpen(false) }}>Clear</button>
+            <button type="button" onClick={() => setOpen(false)}>Close</button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
 
 function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName = '', onProductCreated }) {
   const [productName, setProductName] = useState(initialProductName || '')
@@ -20,6 +176,7 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
     : null
   const [purchaseDate, setPurchaseDate] = useState('')
   const [expiryDate, setExpiryDate] = useState('')
+  // Retained for compatibility with callers that may prefill a barcode.
   const [barcode, setBarcode] = useState('')
   const [imagePreview, setImagePreview] = useState('')
   const [selectedGalleryImage, setSelectedGalleryImage] = useState(null)
@@ -28,12 +185,8 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
   const [galleryLoading, setGalleryLoading] = useState(false)
   const [galleryError, setGalleryError] = useState('')
   const [gallerySearch, setGallerySearch] = useState('')
-  const [scanning, setScanning] = useState(false)
   const [saving, setSaving] = useState(false)
   const [showSaveConfirmation, setShowSaveConfirmation] = useState(false)
-
-  const scannerRef = useRef(null)
-  const fileInputRef = useRef(null)
 
   const categories = [
     'Vegetables', 'Fruits', 'Grains & Staples', 'Dairy & Eggs',
@@ -43,20 +196,6 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
   ]
 
   const units = ['Kg', 'Gram', 'Litre', 'Packet', 'Piece', 'Bottle']
-
-  const emojis = {
-    Vegetables: '🥬',
-    Fruits: '🍎',
-    'Grains & Staples': '🌾',
-    'Dairy & Eggs': '🥛',
-    'Cooking Essentials': '🫙',
-    'Bakery & Breakfast': '🍞',
-    'Packaged & Instant Food': '🥫',
-    'Cleaning & Household': '🧹',
-    'Personal Care': '🧴',
-    Beverages: '🥤',
-    Other: '📦'
-  }
 
   useEffect(() => {
     if (initialBarcode) setBarcode(initialBarcode)
@@ -69,48 +208,44 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
 
   useEffect(() => {
     const handleEscape = (event) => {
-      if (event.key === 'Escape' && !scanning) onClose?.()
+      if (event.key === 'Escape') onClose?.()
     }
-
     window.addEventListener('keydown', handleEscape)
     return () => window.removeEventListener('keydown', handleEscape)
-  }, [onClose, scanning])
+  }, [onClose])
 
   useEffect(() => {
     if (!showSaveConfirmation && !galleryOpen) return undefined
-
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-
-    return () => {
-      document.body.style.overflow = previousOverflow
-    }
+    return () => { document.body.style.overflow = previousOverflow }
   }, [showSaveConfirmation, galleryOpen])
 
+  // Load approved gallery images once so matching suggestions appear while typing.
   useEffect(() => {
-    return () => {
-      const scanner = scannerRef.current
-      if (scanner?.isScanning) {
-        scanner.stop()
-          .then(() => scanner.clear())
-          .catch((error) => console.error('Scanner cleanup:', error))
+    let active = true
+    const loadSuggestions = async () => {
+      try {
+        const response = await fetch(`${API_URL}/product-image-gallery`, { credentials: 'include' })
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.message || 'Unable to load product image gallery.')
+        if (active) setGalleryItems(Array.isArray(data) ? data : (data.images || data.gallery || []))
+      } catch (error) {
+        console.warn('Product image suggestions could not be loaded:', error)
       }
     }
+    loadSuggestions()
+    return () => { active = false }
   }, [])
 
   const openGallery = async () => {
     setGalleryOpen(true)
     setGalleryLoading(true)
     setGalleryError('')
-
     try {
-      const response = await fetch(`${API_URL}/product-image-gallery`, {
-        credentials: 'include',
-      })
+      const response = await fetch(`${API_URL}/product-image-gallery`, { credentials: 'include' })
       const data = await response.json()
-      if (!response.ok) {
-        throw new Error(data.message || 'Unable to load product image gallery.')
-      }
+      if (!response.ok) throw new Error(data.message || 'Unable to load product image gallery.')
       setGalleryItems(Array.isArray(data) ? data : (data.images || data.gallery || []))
     } catch (error) {
       console.error('Load product image gallery error:', error)
@@ -121,135 +256,33 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
   }
 
   const chooseGalleryImage = (item) => {
-  // Read the product name directly from the gallery item.
-  const selectedName = String(
-    item?.product_name ||
-    item?.productName ||
-    item?.name ||
-    item?.title ||
-    ''
-  ).trim();
+    const selectedName = String(
+      item?.product_name || item?.productName || item?.name || item?.title || ''
+    ).trim()
+    const selectedUrl = item?.image_url || item?.imageUrl || item?.url || ''
 
-  // Read the image URL directly from the gallery item.
-  const selectedUrl =
-    item?.image_url ||
-    item?.imageUrl ||
-    item?.url ||
-    '';
-
-  if (!selectedUrl) {
-    alert('The selected image has no valid image URL.');
-    return;
-  }
-
-  if (!selectedName) {
-    console.error('Gallery item:', item);
-    alert('Product name is missing from this gallery image.');
-    return;
-  }
-
-  // Update the Add Product form.
-  setProductName(selectedName);
-  setImagePreview(selectedUrl);
-  setSelectedGalleryImage(item);
-
-  // Match the gallery category with the form categories.
-  const galleryCategory = String(item?.category || '').trim();
-
-  const matchingCategory = categories.find(
-    (category) =>
-      String(category).trim().toLowerCase() ===
-      galleryCategory.toLowerCase()
-  );
-
-  if (matchingCategory) {
-    setCategory(matchingCategory);
-  }
-
-  // Close the gallery.
-  setGalleryOpen(false);
-  setGallerySearch('');
-};
-
-  const stopScanner = async () => {
-    const scanner = scannerRef.current
-    scannerRef.current = null
-
-    if (scanner) {
-      try {
-        if (scanner.isScanning) await scanner.stop()
-        scanner.clear()
-      } catch (error) {
-        console.error('Error stopping scanner:', error)
-      }
+    if (!selectedUrl) {
+      alert('The selected image has no valid image URL.')
+      return
+    }
+    if (!selectedName) {
+      console.error('Gallery item:', item)
+      alert('Product name is missing from this gallery image.')
+      return
     }
 
-    setScanning(false)
-  }
+    setProductName(selectedName)
+    setImagePreview(selectedUrl)
+    setSelectedGalleryImage(item)
 
-  const startScanner = async () => {
-    if (scanning) return
-    setScanning(true)
+    const galleryCategory = String(item?.category || '').trim()
+    const matchingCategory = categories.find(
+      (entry) => entry.trim().toLowerCase() === galleryCategory.toLowerCase()
+    )
+    if (matchingCategory) setCategory(matchingCategory)
 
-    try {
-      await new Promise((resolve) => requestAnimationFrame(resolve))
-
-      if (!document.getElementById('barcode-reader')) {
-        throw new Error('Barcode reader is not available.')
-      }
-
-      const scanner = new Html5Qrcode('barcode-reader')
-      scannerRef.current = scanner
-
-      await scanner.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 240, height: 130 } },
-        async (decodedText) => {
-          if (scannerRef.current !== scanner) return
-
-          const code = decodedText.trim()
-          scannerRef.current = null
-          setBarcode(code)
-
-          try {
-            if (scanner.isScanning) await scanner.stop()
-            scanner.clear()
-          } catch (error) {
-            console.warn('Scanner cleanup:', error)
-          }
-
-          setScanning(false)
-
-          try {
-            const response = await fetch(
-              `${API_URL}/barcode-products/${encodeURIComponent(code)}`,
-              { credentials: 'include' }
-            )
-            const data = await response.json()
-
-            if (response.ok) {
-              setProductName(data.product_name || '')
-              setCategory(data.category || '')
-              setUnit(data.unit || 'Kg')
-              setPrice(data.price ?? '')
-              alert('Product details filled successfully!')
-            } else {
-              alert('Barcode scanned. Enter the product details manually.')
-            }
-          } catch (error) {
-            console.error('Barcode lookup failed:', error)
-            alert('Could not connect to the backend.')
-          }
-        },
-        () => {}
-      )
-    } catch (error) {
-      console.error('Unable to start camera:', error)
-      await stopScanner()
-      alert(
-        'Camera unavailable. Allow camera permission and use HTTPS or localhost. You can still enter details manually.'
-      )
-    }
+    setGalleryOpen(false)
+    setGallerySearch('')
   }
 
   const resetForm = () => {
@@ -265,12 +298,8 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
     setSelectedGalleryImage(null)
     setGalleryOpen(false)
     setGallerySearch('')
-
-    if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
-  // First validate the form and show a confirmation preview.
-  // No database request is made until the user confirms Save Product.
   const handleSave = (event) => {
     event.preventDefault()
 
@@ -278,17 +307,14 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
       alert('Please enter a product name, category and valid quantity.')
       return
     }
-
     if (price !== '' && Number(price) < 0) {
       alert('Price cannot be negative.')
       return
     }
-
     if (purchaseDate && expiryDate && expiryDate < purchaseDate) {
       alert('Expiry date cannot be earlier than purchase date.')
       return
     }
-
     setShowSaveConfirmation(true)
   }
 
@@ -297,7 +323,6 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
     setShowSaveConfirmation(false)
   }
 
-  // This is the only function that sends the product to the backend.
   const saveProduct = async () => {
     if (saving) return
 
@@ -317,7 +342,6 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
     }
 
     setSaving(true)
-
     try {
       const response = await fetch(`${API_URL}/products`, {
         method: 'POST',
@@ -325,7 +349,6 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(product)
       })
-
       const data = await response.json()
 
       if (!response.ok) {
@@ -333,13 +356,9 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
         return
       }
 
-      // Save the selected shared-gallery image against the newly created product.
       let imageSaved = true
-      const selectedImageUrl =
-        selectedGalleryImage?.image_url ||
-        selectedGalleryImage?.imageUrl ||
-        selectedGalleryImage?.url ||
-        ''
+      const selectedImageUrl = selectedGalleryImage?.image_url ||
+        selectedGalleryImage?.imageUrl || selectedGalleryImage?.url || ''
 
       if (selectedImageUrl && data.id) {
         try {
@@ -364,7 +383,6 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
       window.dispatchEvent(new CustomEvent('purchaseUpdated'))
       window.dispatchEvent(new CustomEvent('productImagesUpdated'))
 
-      // Notify the calling module after the product has been created successfully.
       if (typeof onProductCreated === 'function') {
         try {
           await onProductCreated(data, product)
@@ -390,13 +408,29 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
     }
   }
 
+  const matchingImageSuggestions = productName.trim().length >= 2
+    ? galleryItems.filter((item) => {
+        const name = String(item.product_name || item.productName || item.name || item.title || '').toLowerCase()
+        return name.includes(productName.trim().toLowerCase())
+      }).slice(0, 6)
+    : []
+
+  const selectSuggestedImage = (item) => {
+    const url = item.image_url || item.imageUrl || item.url || ''
+    if (!url) return
+    setImagePreview(url)
+    setSelectedGalleryImage(item)
+    const itemCategory = categories.find(
+      (entry) => entry.toLowerCase() === String(item.category || '').trim().toLowerCase()
+    )
+    if (itemCategory) setCategory(itemCategory)
+  }
+
   return (
     <div
       className="add-product-overlay"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !scanning) {
-          onClose?.()
-        }
+        if (event.target === event.currentTarget) onClose?.()
       }}
     >
       <section
@@ -405,20 +439,17 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
         aria-modal="true"
         aria-labelledby="add-product-modal-title"
       >
-        
-
         <div className="add-product-modal-grid">
           <div className="add-product-form-panel">
             <div className="modal-heading">
               <span className="modal-heading-icon">＋</span>
               <div>
-                <h1 id="add-product-modal-title">Add Product</h1>
+                <h1 id="add-product-modal-title">Add Inventory</h1>
                 <p>Add a household item to Home Needs</p>
               </div>
             </div>
 
             <form onSubmit={handleSave} className="add-product-form">
-              {/* Product image */}
               <section className="add-product-section image-upload-section" aria-labelledby="product-image-heading">
                 <div className="add-product-section-title">
                   <span className="add-product-section-icon" aria-hidden="true">▧</span>
@@ -432,12 +463,10 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
                     onClick={openGallery}
                     aria-label="Choose product image from gallery"
                   >
-                    <>
-                      <span className="upload-icon" aria-hidden="true">▧</span>
-                      <strong>{imagePreview ? 'Change Product Image' : 'Add Product Image'}</strong>
-                      <span>(Optional)</span>
-                      <small>Choose an approved image from the gallery</small>
-                    </>
+                    <span className="upload-icon" aria-hidden="true">▧</span>
+                    <strong>{imagePreview ? 'Change Product Image' : 'Add Product Image'}</strong>
+                    <span>(Optional)</span>
+                    <small>Choose an approved image from the gallery</small>
                   </button>
 
                   {imagePreview && (
@@ -459,11 +488,10 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
                   )}
                 </div>
                 {!imagePreview && (
-                  <p className="add-product-image-hint">Select an image to fill the product name and category automatically when available.</p>
+                  <p className="add-product-image-hint">Matching approved images will appear when you type a product name.</p>
                 )}
               </section>
 
-              {/* Product details */}
               <section className="add-product-section" aria-labelledby="product-details-heading">
                 <div className="add-product-section-title">
                   <span className="add-product-section-icon" aria-hidden="true">▣</span>
@@ -478,24 +506,51 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
                       type="text"
                       placeholder="Enter product name"
                       value={productName}
-                      onChange={(event) => setProductName(event.target.value)}
+                      onChange={(event) => {
+                        setProductName(event.target.value)
+                        if (selectedGalleryImage) {
+                          setSelectedGalleryImage(null)
+                          setImagePreview('')
+                        }
+                      }}
+                      autoComplete="off"
                       required
                     />
+                    {matchingImageSuggestions.length > 0 && (
+                      <div className="add-product-image-suggestions" role="listbox" aria-label="Matching product images">
+                        <p>Matching images from Admin Image Gallery</p>
+                        <div className="add-product-image-suggestion-list">
+                          {matchingImageSuggestions.map((item) => (
+                            <button
+                              type="button"
+                              className="add-product-image-suggestion"
+                              key={item.id ?? item.image_url ?? item.imageUrl}
+                              onClick={() => selectSuggestedImage(item)}
+                            >
+                              <img src={item.image_url || item.imageUrl || item.url} alt="" loading="lazy" />
+                              <span>
+                                <strong>{item.product_name || item.productName || item.name || item.title}</strong>
+                                <small>{item.category || 'Other'}</small>
+                              </span>
+                              <span className="suggestion-select">Select</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="modal-field add-product-field-full">
                     <label htmlFor="add-category">Category <span className="required-mark">*</span></label>
-                    <select
+                    <CustomSelect
                       id="add-category"
+                      label="Category"
                       value={category}
-                      onChange={(event) => setCategory(event.target.value)}
+                      options={categories}
+                      placeholder="Select category"
+                      onChange={setCategory}
                       required
-                    >
-                      <option value="">Select category</option>
-                      {categories.map((item) => (
-                        <option key={item} value={item}>{item}</option>
-                      ))}
-                    </select>
+                    />
                   </div>
 
                   <div className="modal-field">
@@ -514,21 +569,18 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
 
                   <div className="modal-field">
                     <label htmlFor="add-unit">Unit <span className="required-mark">*</span></label>
-                    <select
+                    <CustomSelect
                       id="add-unit"
+                      label="Unit"
                       value={unit}
-                      onChange={(event) => { setUnit(event.target.value); setPrice('') }}
+                      options={units}
+                      onChange={(value) => { setUnit(value); setPrice('') }}
                       required
-                    >
-                      {units.map((item) => (
-                        <option key={item} value={item}>{item}</option>
-                      ))}
-                    </select>
+                    />
                   </div>
                 </div>
               </section>
 
-              {/* Purchase information */}
               <section className="add-product-section" aria-labelledby="purchase-information-heading">
                 <div className="add-product-section-title">
                   <span className="add-product-section-icon" aria-hidden="true">🛒</span>
@@ -552,62 +604,26 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
 
                   <div className="modal-field">
                     <label htmlFor="add-purchase-date">Purchase Date</label>
-                    <input
+                    <CustomDatePicker
                       id="add-purchase-date"
-                      type="date"
                       value={purchaseDate}
-                      onChange={(event) => setPurchaseDate(event.target.value)}
+                      onChange={setPurchaseDate}
+                      placeholder="Select purchase date"
                     />
                   </div>
 
                   <div className="modal-field">
                     <label htmlFor="add-expiry-date">Expiry Date <span className="optional-mark">(Optional)</span></label>
-                    <input
+                    <CustomDatePicker
                       id="add-expiry-date"
-                      type="date"
-                      min={purchaseDate || undefined}
                       value={expiryDate}
-                      onChange={(event) => setExpiryDate(event.target.value)}
+                      min={purchaseDate || undefined}
+                      onChange={setExpiryDate}
+                      placeholder="Select expiry date"
                     />
                   </div>
                 </div>
               </section>
-
-              {/* Barcode */}
-              <section className="modal-barcode-section add-product-section" aria-label="Add using barcode">
-                <div className="modal-barcode-info">
-                  <span className="modal-barcode-icon" aria-hidden="true">▥</span>
-                  <div>
-                    <strong>Add using Barcode</strong>
-                    <p>Scan to find product details when available.</p>
-                  </div>
-                </div>
-
-                {!scanning ? (
-                  <button type="button" className="modal-scan-button" onClick={startScanner}>
-                    ▦ &nbsp; Scan Barcode
-                  </button>
-                ) : (
-                  <button type="button" className="modal-scan-button stop" onClick={stopScanner}>
-                    Stop Scanner
-                  </button>
-                )}
-              </section>
-
-              {scanning && (
-                <div className="modal-scanner-container">
-                  <div id="barcode-reader" />
-                  <p>Hold the barcode steady in the camera frame.</p>
-                </div>
-              )}
-
-              {barcode && (
-                <div className="modal-scanned-code">
-                  <span>✓ Barcode</span>
-                  <strong>{barcode}</strong>
-                  <button type="button" onClick={() => setBarcode('')} aria-label="Remove barcode">×</button>
-                </div>
-              )}
 
               <div className="modal-actions">
                 <button type="submit" className="modal-save-button" disabled={saving}>
@@ -622,16 +638,12 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
         </div>
       </section>
 
-
       {showSaveConfirmation && createPortal(
-
         <div
           className="add-product-confirmation-overlay"
           role="presentation"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !saving) {
-              cancelSaveConfirmation()
-            }
+            if (event.target === event.currentTarget && !saving) cancelSaveConfirmation()
           }}
         >
           <section
@@ -642,46 +654,21 @@ function AddProduct({ onSave, onClose, initialBarcode = '', initialProductName =
           >
             <div className="add-product-confirmation-icon" aria-hidden="true">✓</div>
             <h2 id="add-product-confirmation-title">Confirm Product Details</h2>
-            <p className="add-product-confirmation-message">
-              Please check the details before saving this product.
-            </p>
+            <p className="add-product-confirmation-message">Please check the details before saving this product.</p>
 
             <div className="add-product-confirmation-summary">
-              <div>
-                <span>Product</span>
-                <strong>{productName.trim() || '—'}</strong>
-              </div>
-              <div>
-                <span>Category</span>
-                <strong>{category || '—'}</strong>
-              </div>
-              <div>
-                <span>Quantity</span>
-                <strong>{quantity ? `${quantity} ${unit}` : '—'}</strong>
-              </div>
+              <div><span>Product</span><strong>{productName.trim() || '—'}</strong></div>
+              <div><span>Category</span><strong>{category || '—'}</strong></div>
+              <div><span>Quantity</span><strong>{quantity ? `${quantity} ${unit}` : '—'}</strong></div>
               <div>
                 <span>Total purchase amount</span>
-                <strong>
-                  {calculatedTotal !== null ? `₹${calculatedTotal.toFixed(2)}` : 'Not entered'}
-                </strong>
+                <strong>{calculatedTotal !== null ? `₹${calculatedTotal.toFixed(2)}` : 'Not entered'}</strong>
               </div>
             </div>
 
             <div className="add-product-confirmation-actions">
-              <button
-                type="button"
-                className="add-product-confirmation-cancel"
-                onClick={cancelSaveConfirmation}
-                disabled={saving}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="add-product-confirmation-save"
-                onClick={saveProduct}
-                disabled={saving}
-              >
+              <button type="button" className="add-product-confirmation-cancel" onClick={cancelSaveConfirmation} disabled={saving}>Cancel</button>
+              <button type="button" className="add-product-confirmation-save" onClick={saveProduct} disabled={saving}>
                 {saving ? 'Saving...' : 'Save Product'}
               </button>
             </div>

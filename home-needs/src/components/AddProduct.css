@@ -489,3 +489,121 @@
     padding-top: 65px !important;
   }
 }
+
+
+/* ===== Add Product improvements: custom selects, calendar and live gallery suggestions ===== */
+.add-product-custom-select,
+.add-product-date-picker { position: relative; width: 100%; min-width: 0; }
+
+.add-product-select-trigger,
+.add-product-date-trigger {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  width: 100%; min-height: 47px; padding: 0 13px;
+  border: 1px solid #d5dfd5; border-radius: 12px; background: #fff;
+  color: #294a38; font: inherit; font-size: 14px; text-align: left; cursor: pointer;
+  transition: border-color .2s, box-shadow .2s, background .2s;
+}
+.add-product-select-trigger:hover,
+.add-product-date-trigger:hover,
+.add-product-select-trigger.is-open { border-color: #159957; background: #fcfffb; }
+.add-product-select-trigger:focus-visible,
+.add-product-date-trigger:focus-visible { outline: none; border-color: #159957; box-shadow: 0 0 0 3px #1599571c; }
+.add-product-select-trigger.is-placeholder,
+.add-product-date-trigger.is-placeholder { color: #87978b; }
+.add-product-select-chevron,
+.add-product-date-trigger > span:last-child { color: #087b45; font-size: 18px; line-height: 1; }
+
+.add-product-select-menu {
+  position: absolute; z-index: 10020; top: calc(100% + 6px); left: 0; right: 0;
+  max-height: 235px; overflow-y: auto; padding: 6px;
+  border: 1px solid #d9e8d9; border-radius: 13px; background: #fff;
+  box-shadow: 0 12px 30px rgba(20, 65, 39, .17);
+}
+.add-product-select-option {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  min-height: 39px; padding: 8px 10px; border: 0; border-radius: 8px;
+  background: transparent; color: #315542; font: inherit; font-size: 13px;
+  text-align: left; cursor: pointer;
+}
+.add-product-select-option:hover,
+.add-product-select-option.selected { background: #e8f6e9; color: #087b45; font-weight: 750; }
+
+.add-product-calendar {
+  position: absolute; z-index: 10030; top: calc(100% + 7px); left: 0;
+  width: min(300px, calc(100vw - 48px)); padding: 13px;
+  border: 1px solid #d9e8d9; border-radius: 15px; background: #fff;
+  box-shadow: 0 14px 35px rgba(20, 65, 39, .2);
+}
+.add-product-calendar-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 11px; }
+.add-product-calendar-header strong { color: #145c3a; font-size: 14px; }
+.add-product-calendar-header button,
+.add-product-calendar-footer button {
+  min-width: 32px; min-height: 31px; border: 1px solid #e0eadf; border-radius: 8px;
+  background: #f7fbf5; color: #176542; font-size: 18px; cursor: pointer;
+}
+.add-product-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.add-product-calendar-grid > span,
+.add-product-calendar-grid > button {
+  display: grid; place-items: center; min-width: 0; height: 32px; border: 0;
+  border-radius: 8px; background: transparent; color: #315542; font: inherit; font-size: 12px;
+}
+.add-product-calendar-grid > .weekday { color: #839185; font-size: 10px; font-weight: 800; }
+.add-product-calendar-grid > button { cursor: pointer; }
+.add-product-calendar-grid > button:hover:not(:disabled),
+.add-product-calendar-grid > button.selected { background: #087b45; color: #fff; font-weight: 800; }
+.add-product-calendar-grid > button:disabled { color: #c6cec7; cursor: not-allowed; }
+.add-product-calendar-footer { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; padding-top: 9px; border-top: 1px solid #edf1e9; }
+.add-product-calendar-footer button { min-width: 65px; padding: 5px 10px; font-size: 11px; font-weight: 750; }
+
+.add-product-image-suggestions {
+  position: relative; z-index: 5; margin-top: 8px; padding: 10px;
+  border: 1px solid #dcebd8; border-radius: 12px; background: #fbfff9;
+  box-shadow: 0 5px 15px rgba(27, 74, 42, .06);
+}
+.add-product-image-suggestions > p { margin: 0 0 8px; color: #66806e; font-size: 11px; font-weight: 750; }
+.add-product-image-suggestion-list { display: grid; gap: 7px; max-height: 230px; overflow-y: auto; }
+.add-product-image-suggestion {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0;
+  padding: 7px; border: 1px solid #e4ece1; border-radius: 10px;
+  background: #fff; color: #244b35; text-align: left; cursor: pointer;
+}
+.add-product-image-suggestion:hover { border-color: #159957; background: #f2faf0; }
+.add-product-image-suggestion img { width: 43px; height: 43px; flex: 0 0 43px; border-radius: 8px; object-fit: cover; background: #f2f6ef; }
+.add-product-image-suggestion > span:nth-child(2) { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; }
+.add-product-image-suggestion strong { overflow-wrap: anywhere; color: #174c38; font-size: 12px; }
+.add-product-image-suggestion small { color: #829184; font-size: 10px; }
+.add-product-image-suggestion .suggestion-select { flex: 0 0 auto; padding: 5px 8px; border-radius: 7px; background: #e8f6e9; color: #087b45; font-size: 10px; font-weight: 800; }
+
+.modal-actions {
+  display: grid !important; grid-template-columns: 1fr 1fr !important;
+  flex-direction: initial !important; gap: 10px !important; align-items: stretch;
+}
+.modal-save-button,
+.modal-reset-button { width: 100%; min-width: 0; min-height: 51px; margin: 0; order: initial !important; white-space: normal; }
+
+@media (max-width: 480px) {
+  .add-product-select-trigger, .add-product-date-trigger { min-height: 44px; padding: 0 9px; font-size: 13px; }
+  .add-product-calendar { width: min(285px, calc(100vw - 34px)); }
+  .modal-actions { grid-template-columns: 1fr 1fr !important; gap: 8px !important; }
+  .modal-save-button, .modal-reset-button { min-height: 48px; padding: 9px 6px; font-size: 12px; }
+}
+
+
+
+
+
+/* Display custom calendar above the date input */
+.add-product-calendar {
+  top: auto !important;
+  bottom: calc(100% + 7px) !important;
+}
+
+
+
+
+
+/* Align the Expiry Date calendar to the left side of its input */
+.modal-field:last-child .add-product-calendar {
+  left: auto !important;
+  right: 0 !important;
+}

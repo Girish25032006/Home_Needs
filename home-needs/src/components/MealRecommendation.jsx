@@ -232,6 +232,7 @@ function MealRecommendation({ expiringProduct = null }) {
   const [cookingPredictions, setCookingPredictions] = useState([])
   const [cookingForecastDays, setCookingForecastDays] = useState(30)
   const [addingForecastToShoppingList, setAddingForecastToShoppingList] = useState({})
+  const [selectedForecastShortages, setSelectedForecastShortages] = useState(null)
   const [mealToast, setMealToast] = useState(null)
   const mealToastTimerRef = useRef(null)
 
@@ -1119,8 +1120,9 @@ function isIngredientSufficient(ingredient) {
 
     try {
       for (const risk of risks) {
-        if (!risk.product_id || !Number.isFinite(risk.required_quantity) || risk.required_quantity <= 0) {
-          failures.push(`${risk.ingredient_name}: missing linked inventory product or valid quantity`)
+        const confirmedQuantity = Number(risk.editable_quantity ?? risk.required_quantity)
+        if (!risk.product_id || !Number.isFinite(confirmedQuantity) || confirmedQuantity <= 0) {
+          failures.push(`${risk.ingredient_name}: enter a valid quantity greater than zero`)
           continue
         }
 
@@ -1131,7 +1133,7 @@ function isIngredientSufficient(ingredient) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               product_id: risk.product_id,
-              required_quantity: risk.required_quantity
+              required_quantity: confirmedQuantity
             })
           })
 
@@ -3158,7 +3160,13 @@ function isIngredientSufficient(ingredient) {
                         <button
                           type="button"
                           disabled={Boolean(addingForecastToShoppingList[forecastMealKey])}
-                          onClick={() => addForecastRisksToShoppingList(recipe, forecastRisks)}
+                          onClick={() => setSelectedForecastShortages({
+                            meal: recipe,
+                            risks: forecastRisks.map(risk => ({
+                              ...risk,
+                              editable_quantity: String(risk.required_quantity)
+                            }))
+                          })}
                           style={{
                             width: '100%',
                             marginTop: '9px',
@@ -3725,6 +3733,100 @@ function isIngredientSufficient(ingredient) {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Confirm and edit predicted shortage quantities before adding */}
+      {selectedForecastShortages && (
+        <div
+          className="recipe-modal-overlay forecast-shortage-overlay"
+          onClick={() => setSelectedForecastShortages(null)}
+          role="presentation"
+        >
+          <section
+            className="forecast-shortage-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="forecast-shortage-title"
+            onClick={event => event.stopPropagation()}
+          >
+            <header className="forecast-shortage-header">
+              <div>
+                <h2 id="forecast-shortage-title">Review shopping quantities</h2>
+                <p>
+                  {selectedForecastShortages.meal?.name || 'Selected meal'} · Check or edit each predicted shortage before adding it.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="forecast-shortage-close"
+                onClick={() => setSelectedForecastShortages(null)}
+                aria-label="Close quantity review"
+              >
+                ×
+              </button>
+            </header>
+
+            <div className="forecast-shortage-body">
+              {selectedForecastShortages.risks.map((risk, index) => (
+                <div className="forecast-shortage-row" key={`${risk.product_id}-${index}`}>
+                  <div className="forecast-shortage-item-info">
+                    <strong>{risk.ingredient_name}</strong>
+                    <span>
+                      Predicted shortage: {Number(risk.required_quantity).toLocaleString(undefined, { maximumFractionDigits: 3 })} {risk.unit}
+                    </span>
+                  </div>
+                  <label className="forecast-shortage-quantity">
+                    <span>Add quantity ({risk.unit || 'unit'})</span>
+                    <input
+                      type="number"
+                      min="0.001"
+                      step="any"
+                      inputMode="decimal"
+                      value={risk.editable_quantity}
+                      onChange={event => setSelectedForecastShortages(previous => ({
+                        ...previous,
+                        risks: previous.risks.map((item, itemIndex) =>
+                          itemIndex === index
+                            ? { ...item, editable_quantity: event.target.value }
+                            : item
+                        )
+                      }))}
+                    />
+                  </label>
+                </div>
+              ))}
+            </div>
+
+            <footer className="forecast-shortage-actions">
+              <button
+                type="button"
+                className="forecast-shortage-cancel"
+                onClick={() => setSelectedForecastShortages(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="forecast-shortage-confirm"
+                disabled={Boolean(addingForecastToShoppingList[String(
+                  selectedForecastShortages.meal?.id ??
+                  selectedForecastShortages.meal?.name ??
+                  'meal'
+                )]) || selectedForecastShortages.risks.some(risk =>
+                  !Number.isFinite(Number(risk.editable_quantity)) ||
+                  Number(risk.editable_quantity) <= 0
+                )}
+                onClick={async () => {
+                  const selection = selectedForecastShortages
+                  await addForecastRisksToShoppingList(selection.meal, selection.risks)
+                  setSelectedForecastShortages(null)
+                }}
+              >
+                Add to Shopping List
+              </button>
+            </footer>
+          </section>
         </div>
       )}
 

@@ -1150,3 +1150,294 @@
     table-layout: fixed;
   }
 }
+
+
+
+
+
+
+
+
+/* =====================================================
+   HOMYCARE - REFINED MOBILE SHOPPING LIST
+===================================================== */
+
+@media (max-width: 600px) {
+
+  .shopping-page {
+    padding: 14px 11px 28px;
+  }
+
+  .shopping-heading h1 {
+    font-size: 22px;
+  }
+
+  /* Three compact summary cards */
+  .shopping-summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+    margin-bottom: 13px;
+  }
+
+  .shopping-summary-card {
+    min-width: 0;
+    min-height: 72px;
+    padding: 9px 7px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 5px;
+    border-radius: 12px;
+  }
+
+  .shopping-summary-card:last-child {
+    grid-column: auto;
+  }
+
+  .summary-icon {
+    width: 27px;
+    height: 27px;
+    flex-basis: 27px;
+    font-size: 14px;
+    border-radius: 8px;
+  }
+
+  .shopping-summary-card strong {
+    font-size: 15px;
+    overflow-wrap: anywhere;
+  }
+
+  .shopping-summary-card span {
+    margin-top: 2px;
+    font-size: 9px;
+  }
+
+  /* Main container */
+  .shopping-items-card {
+    padding: 12px 10px;
+    border-radius: 15px;
+  }
+
+  .shopping-card-title h2 {
+    font-size: 17px;
+  }
+
+  .shopping-card-title p {
+    font-size: 10px;
+  }
+
+  /* Action buttons */
+  .shopping-card-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .shopping-card-actions button {
+    min-width: 0;
+    width: 100%;
+    min-height: 42px;
+    padding: 8px 5px;
+    font-size: 11px;
+  }
+
+  .shopping-card-actions .add-to-shopping-list-button {
+    grid-column: 1 / -1;
+  }
+
+  /* Product cards */
+  .shopping-table-wrap {
+    overflow: visible;
+    border: 0;
+  }
+
+  .shopping-table {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    table-layout: auto;
+  }
+
+  .shopping-table thead {
+    display: none;
+  }
+
+  .shopping-table tbody {
+    display: grid;
+    gap: 9px;
+  }
+
+  .shopping-table tbody tr {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px 7px;
+    padding: 12px;
+    border: 1px solid #e1ece2;
+    border-radius: 13px;
+    background: #fff;
+    box-shadow: 0 3px 10px rgba(24, 88, 52, 0.045);
+  }
+
+  .shopping-table tbody td {
+    display: block;
+    width: auto !important;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left !important;
+    white-space: normal;
+  }
+
+  .shopping-table tbody td:nth-child(1) {
+    position: absolute;
+    top: 11px;
+    right: 48px;
+    width: 20px !important;
+  }
+
+  .shopping-table tbody td:nth-child(2) {
+    display: none;
+  }
+
+  /* Product name */
+  .shopping-table tbody td:nth-child(3) {
+    grid-column: 1 / -1;
+    padding-right: 72px;
+  }
+
+  .shopping-product {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .shopping-product strong {
+    font-size: 14px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Quantity */
+  .shopping-table tbody td:nth-child(4)::before,
+  .shopping-table tbody td:nth-child(5)::before,
+  .shopping-table tbody td:nth-child(6)::before {
+    display: block;
+    margin-bottom: 5px;
+    color: #84938a;
+    font-size: 9px;
+    font-weight: 600;
+  }
+
+  .shopping-table tbody td:nth-child(4)::before {
+    content: "Quantity";
+  }
+
+  .shopping-table tbody td:nth-child(4) strong {
+    font-size: 12px;
+  }
+
+  .shopping-table tbody td:nth-child(4) .unit-text {
+    font-size: 10px;
+  }
+
+  /* Cost */
+  .shopping-table tbody td:nth-child(5)::before {
+    content: "Est. Cost";
+  }
+
+  .shopping-table tbody td:nth-child(5) {
+    color: #087647 !important;
+    font-size: 12px;
+    font-weight: 800;
+  }
+
+  /* Category */
+  .shopping-table tbody td:nth-child(6)::before {
+    content: "Category";
+  }
+
+  .category-pill {
+    max-width: 100%;
+    min-height: 23px;
+    padding: 4px 7px;
+    font-size: 9px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  /* Delete button beside checkbox */
+  .shopping-table tbody td:nth-child(7) {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    width: 30px !important;
+    height: 30px;
+  }
+
+  .delete-shopping-item {
+    width: 29px;
+    height: 29px;
+    font-size: 12px;
+  }
+
+  /* Purchased item */
+  .purchased-row {
+    background: #f8fcf8 !important;
+  }
+
+  .purchased-text {
+    font-size: 10px;
+  }
+
+  /* Bottom actions */
+  .shopping-bottom-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .shopping-bottom-actions button {
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 4px;
+    font-size: 10px;
+  }
+
+  /* Share modal */
+  .share-modal-overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .share-modal {
+    width: 100%;
+    max-height: 88dvh;
+    padding: 18px 14px calc(18px + env(safe-area-inset-bottom));
+    border-radius: 19px 19px 0 0;
+  }
+
+  .share-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+
+@media (max-width: 360px) {
+  .shopping-summary-card {
+    padding: 7px 5px;
+  }
+
+  .shopping-summary-card strong {
+    font-size: 13px;
+  }
+
+  .shopping-summary-card span {
+    font-size: 8px;
+  }
+
+  .shopping-table tbody tr {
+    gap: 10px 5px;
+    padding: 10px;
+  }
+}

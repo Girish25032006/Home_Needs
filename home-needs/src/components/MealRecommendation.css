@@ -4271,3 +4271,277 @@
     padding: 11px 12px;
   }
 }
+
+
+/* =========================================================
+   FORECAST SHORTAGE REVIEW — EDIT BEFORE ADDING
+   ========================================================= */
+.meal-recommendation .forecast-shortage-overlay {
+  z-index: 100100 !important;
+  padding: 16px !important;
+}
+
+.meal-recommendation .forecast-shortage-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 560px);
+  max-height: min(82dvh, 720px);
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid #e1eadf;
+  border-radius: 18px;
+  background: #fffdf7;
+  box-shadow: 0 22px 65px rgba(0, 0, 0, .28);
+}
+
+.meal-recommendation .forecast-shortage-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 20px;
+  border-bottom: 1px solid #e7eee4;
+  background: #fff;
+}
+
+.meal-recommendation .forecast-shortage-header h2 {
+  margin: 0 0 5px;
+  color: #155b35;
+  font-size: 19px;
+  line-height: 1.3;
+}
+
+.meal-recommendation .forecast-shortage-header p {
+  margin: 0;
+  color: #69776c;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.meal-recommendation .forecast-shortage-close {
+  display: grid;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid #e1e9df;
+  border-radius: 50%;
+  background: #f5faf4;
+  color: #315c3b;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.meal-recommendation .forecast-shortage-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.meal-recommendation .forecast-shortage-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(135px, .72fr);
+  align-items: center;
+  gap: 14px;
+  padding: 13px 0;
+  border-bottom: 1px solid #edf1e9;
+}
+
+.meal-recommendation .forecast-shortage-row:first-child {
+  padding-top: 2px;
+}
+
+.meal-recommendation .forecast-shortage-item-info {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.meal-recommendation .forecast-shortage-item-info strong {
+  color: #284b31;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.meal-recommendation .forecast-shortage-item-info span {
+  color: #788277;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.meal-recommendation .forecast-shortage-quantity {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  color: #435c48;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.meal-recommendation .forecast-shortage-quantity input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px 11px;
+  border: 1px solid #cbdac8;
+  border-radius: 9px;
+  outline: none;
+  background: #fff;
+  color: #24352a;
+  font-size: 14px;
+}
+
+.meal-recommendation .forecast-shortage-quantity input:focus {
+  border-color: #247447;
+  box-shadow: 0 0 0 3px rgba(36, 116, 71, .12);
+}
+
+.meal-recommendation .forecast-shortage-actions {
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 10px;
+  padding: 14px 20px max(14px, env(safe-area-inset-bottom));
+  border-top: 1px solid #e7eee4;
+  background: #fff;
+}
+
+.meal-recommendation .forecast-shortage-actions button {
+  min-height: 43px;
+  padding: 10px 13px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.meal-recommendation .forecast-shortage-cancel {
+  border: 1px solid #d6e0d3;
+  background: #f7faf5;
+  color: #405a45;
+}
+
+.meal-recommendation .forecast-shortage-confirm {
+  border: 1px solid #176b3a;
+  background: #176b3a;
+  color: #fff;
+}
+
+.meal-recommendation .forecast-shortage-confirm:disabled {
+  border-color: #a9bbaa;
+  background: #a9bbaa;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .meal-recommendation .forecast-shortage-overlay {
+    align-items: center !important;
+    padding: 12px !important;
+  }
+
+  .meal-recommendation .forecast-shortage-modal {
+    width: 100%;
+    max-height: 84dvh;
+    border-radius: 15px;
+  }
+
+  .meal-recommendation .forecast-shortage-header {
+    padding: 15px;
+  }
+
+  .meal-recommendation .forecast-shortage-header h2 {
+    font-size: 17px;
+  }
+
+  .meal-recommendation .forecast-shortage-body {
+    padding: 12px 15px;
+  }
+
+  .meal-recommendation .forecast-shortage-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+    padding: 12px 0;
+  }
+
+  .meal-recommendation .forecast-shortage-quantity input {
+    min-height: 42px;
+  }
+
+  .meal-recommendation .forecast-shortage-actions {
+    padding: 12px 15px max(12px, env(safe-area-inset-bottom));
+  }
+}
+
+
+
+
+
+
+
+
+
+/* Fix: Keep Add Your Own Meal close button visible */
+.add-meal-modal {
+  position: relative;
+  overflow: hidden;
+}
+
+.add-meal-modal-header {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.add-meal-close-btn {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 101;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  padding: 0;
+  margin-left: auto;
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto;
+  border: none;
+  border-radius: 50%;
+  background: #ffe8e5;
+  color: #c62828;
+  font-size: 25px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+/* Mobile close button visibility */
+@media (max-width: 760px) {
+  .add-meal-modal-header {
+    position: sticky;
+    top: 0;
+    min-height: 58px;
+    padding: 12px 14px;
+    background: #ffffff;
+  }
+
+  .add-meal-close-btn {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    font-size: 26px;
+  }
+}

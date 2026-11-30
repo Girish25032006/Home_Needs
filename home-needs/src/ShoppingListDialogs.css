@@ -1,0 +1,56 @@
+/* HomyCare custom confirmation and feedback dialogs */
+.shopping-dialog-overlay,.shopping-notice-overlay{position:fixed;inset:0;z-index:3100;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(9,31,22,.58);backdrop-filter:blur(4px)}
+.shopping-confirm-dialog,.shopping-notice-dialog{width:min(100%,420px);padding:25px 22px;border:1px solid #e0ebe2;border-radius:20px;background:#fffef9;color:#173e2f;text-align:center;box-shadow:0 22px 65px rgba(0,0,0,.22);animation:shopping-dialog-in .18s ease-out}
+@keyframes shopping-dialog-in{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
+.shopping-dialog-icon,.shopping-notice-icon{width:54px;height:54px;margin:0 auto 13px;display:grid;place-items:center;border-radius:50%;background:#fff1e6;color:#d97706;font-size:26px;font-weight:800}
+.shopping-confirm-dialog h2{margin:0 0 9px;color:#075b3c;font-size:20px}
+.shopping-confirm-dialog p,.shopping-notice-dialog p{margin:0 auto 21px;color:#71877d;font-size:13px;line-height:1.6}
+.shopping-dialog-actions{display:flex;gap:10px}
+.shopping-dialog-actions button,.shopping-notice-dialog button{min-height:44px;flex:1;padding:10px 14px;border-radius:10px;font-size:13px;font-weight:800;cursor:pointer}
+.shopping-dialog-cancel{border:1px solid #dfe9e1;background:#f3f7f3;color:#486354}
+.shopping-dialog-danger{border:1px solid #d84336;background:#d94b3c;color:#fff}
+.shopping-notice-icon{background:#e5f7e8;color:#159b55}
+.shopping-notice-dialog.error .shopping-notice-icon{background:#fff0ed;color:#c83c30}
+.shopping-notice-dialog.info .shopping-notice-icon{background:#eaf3ff;color:#2764a5}
+.shopping-notice-dialog button{width:100%;border:1px solid #13864c;background:#13864c;color:#fff}
+@media(max-width:600px){.shopping-confirm-dialog,.shopping-notice-dialog{padding:22px 17px;border-radius:18px}.shopping-confirm-dialog h2{font-size:18px}}
+
+/* Non-blocking toast notifications */
+.shopping-toast {
+  position: fixed;
+  top: max(18px, env(safe-area-inset-top));
+  right: 20px;
+  z-index: 5000;
+  width: min(420px, calc(100vw - 32px));
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #cfe8d5;
+  border-radius: 14px;
+  background: #fffef9;
+  color: #174a35;
+  box-shadow: 0 12px 35px rgba(13, 65, 39, .18);
+  animation: shopping-toast-in .22s ease-out;
+}
+.shopping-toast-icon {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #e5f7e8;
+  color: #159b55;
+  font-weight: 800;
+}
+.shopping-toast.error { border-color: #ffd5cd; }
+.shopping-toast.error .shopping-toast-icon { background: #fff0ed; color: #c83c30; }
+.shopping-toast.info .shopping-toast-icon { background: #eaf3ff; color: #2764a5; }
+.shopping-toast-message { flex: 1; font-size: 13px; line-height: 1.45; }
+.shopping-toast-close { border: 0; background: transparent; color: #71877d; font-size: 22px; cursor: pointer; }
+@keyframes shopping-toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+@media (max-width: 600px) {
+  .shopping-toast { top: auto; right: 12px; bottom: calc(82px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); }
+}

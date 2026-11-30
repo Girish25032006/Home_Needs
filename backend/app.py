@@ -178,12 +178,12 @@ CORS(
     origins=[
         # Local development origins retained for existing workflows.
         "http://localhost:5173",
-        "http://10.63.4.131:5173",
+        "http://10.138.245.131:5173",
         "https://localhost",
         "http://localhost",
         # HTTPS origins used for Home Needs LAN testing.
         "https://localhost:5173",
-        "https://10.63.4.131:5173",
+        "https://10.138.245.131:5173",
         "https://home-needs.pages.dev",
         "capacitor://localhost"
     ]
@@ -6658,6 +6658,88 @@ def get_analytics():
         cursor.close()
         connection.close()
 
+
+@app.route('/analytics/monthly-history', methods=['GET'])
+def get_analytics_monthly_history():
+    """Return month-wise household activity for the authenticated user only."""
+    user_id = session.get('user_id')
+    if not user_id:
+        return jsonify({"message": "Authentication required"}), 401
+
+    month_value = (request.args.get('month') or date.today().strftime('%Y-%m')).strip()
+    try:
+        selected_month = datetime.strptime(month_value, '%Y-%m').date().replace(day=1)
+    except ValueError:
+        return jsonify({"message": "Invalid month. Use YYYY-MM."}), 400
+
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        start_date = selected_month.isoformat()
+        params = (user_id, start_date, start_date)
+
+        cursor.execute("""
+            SELECT COUNT(*) AS purchase_count,
+                   COALESCE(SUM(total_price), 0) AS spending,
+                   COALESCE(SUM(quantity), 0) AS purchased_quantity
+            FROM purchases
+            WHERE user_id = %s
+              AND purchase_date >= %s
+              AND purchase_date < DATE_ADD(%s, INTERVAL 1 MONTH)
+        """, params)
+        purchases_data = cursor.fetchone() or {}
+
+        cursor.execute("""
+            SELECT COUNT(*) AS consumption_count,
+                   COALESCE(SUM(quantity_used), 0) AS quantity_consumed
+            FROM consumption
+            WHERE user_id = %s
+              AND consumption_date >= %s
+              AND consumption_date < DATE_ADD(%s, INTERVAL 1 MONTH)
+        """, params)
+        consumption_data = cursor.fetchone() or {}
+
+        cursor.execute("""
+            SELECT COUNT(*) AS cooking_count,
+                   COALESCE(SUM(servings), 0) AS servings,
+                   COUNT(DISTINCT recipe_name_snapshot) AS unique_recipes
+            FROM meal_cooking_history
+            WHERE user_id = %s
+              AND cooked_at >= %s
+              AND cooked_at < DATE_ADD(%s, INTERVAL 1 MONTH)
+        """, params)
+        cooking_data = cursor.fetchone() or {}
+
+        cursor.execute("""
+            SELECT COUNT(*) AS wastage_count,
+                   COALESCE(SUM(quantity_wasted), 0) AS quantity_wasted
+            FROM inventory_wastage
+            WHERE user_id = %s
+              AND discard_date >= %s
+              AND discard_date < DATE_ADD(%s, INTERVAL 1 MONTH)
+        """, params)
+        wastage_data = cursor.fetchone() or {}
+
+        return jsonify({
+            "month": selected_month.strftime('%Y-%m'),
+            "month_label": selected_month.strftime('%B %Y'),
+            "spending": round(float(purchases_data.get('spending') or 0), 2),
+            "purchase_count": int(purchases_data.get('purchase_count') or 0),
+            "purchased_quantity": round(float(purchases_data.get('purchased_quantity') or 0), 2),
+            "consumption_count": int(consumption_data.get('consumption_count') or 0),
+            "quantity_consumed": round(float(consumption_data.get('quantity_consumed') or 0), 2),
+            "cooking_count": int(cooking_data.get('cooking_count') or 0),
+            "servings": int(cooking_data.get('servings') or 0),
+            "unique_recipes": int(cooking_data.get('unique_recipes') or 0),
+            "wastage_count": int(wastage_data.get('wastage_count') or 0),
+            "quantity_wasted": round(float(wastage_data.get('quantity_wasted') or 0), 2)
+        }), 200
+    except Exception as error:
+        print('Analytics monthly history error:', error)
+        return jsonify({"message": "Failed to load monthly history"}), 500
+    finally:
+        cursor.close()
+        connection.close()
 
 
 # -----------------------------------

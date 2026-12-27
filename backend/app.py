@@ -230,6 +230,28 @@ print("Firebase Admin SDK initialized successfully.")
 
 
 # -----------------------------------
+# FAMILY ACCESS HELPER (INVENTORY PHASE)
+# -----------------------------------
+
+def get_active_family_id(cursor, user_id):
+    """Return the logged-in user's active family ID, or None for solo users."""
+    cursor.execute("""
+        SELECT family_id
+        FROM family_members
+        WHERE user_id = %s
+          AND status = 'active'
+        ORDER BY id
+        LIMIT 1
+    """, (user_id,))
+    row = cursor.fetchone()
+    if not row:
+        return None
+    if isinstance(row, dict):
+        return row.get('family_id')
+    return row[0]
+
+
+# -----------------------------------
 # GET ALL PRODUCTS
 # -----------------------------------
 
@@ -247,13 +269,23 @@ def home():
     cursor = connection.cursor(dictionary=True)
 
     try:
-        cursor.execute("""
-            SELECT *
-            FROM products
-            WHERE user_id = %s
-              AND COALESCE(is_archived, 0) = 0
-            ORDER BY id DESC
-        """, (user_id,))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""
+                SELECT *
+                FROM products
+                WHERE family_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                ORDER BY id DESC
+            """, (family_id,))
+        else:
+            cursor.execute("""
+                SELECT *
+                FROM products
+                WHERE user_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                ORDER BY id DESC
+            """, (user_id,))
 
         products = cursor.fetchall()
 
@@ -289,15 +321,27 @@ def get_barcode_product(barcode):
     cursor = connection.cursor(dictionary=True)
 
     try:
-        query = """
-            SELECT *
-            FROM products
-            WHERE barcode = %s
-              AND user_id = %s
-            LIMIT 1
-        """
-
-        cursor.execute(query, (barcode, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            query = """
+                SELECT *
+                FROM products
+                WHERE barcode = %s
+                  AND family_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                LIMIT 1
+            """
+            cursor.execute(query, (barcode, family_id))
+        else:
+            query = """
+                SELECT *
+                FROM products
+                WHERE barcode = %s
+                  AND user_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                LIMIT 1
+            """
+            cursor.execute(query, (barcode, user_id))
         product = cursor.fetchone()
 
         if product:
@@ -376,18 +420,19 @@ def add_product():
     cursor = connection.cursor()
     try:
         connection.start_transaction()
+        family_id = get_active_family_id(cursor, user_id)
 
-        # Create product and save opening stock.
+        # Keep creator user_id and attach the product to the active family.
         cursor.execute("""
             INSERT INTO products
             (product_name, category, quantity, unit, price, purchase_date,
-             expiry_date, barcode, user_id, purchase_quantity, purchase_unit,
+             expiry_date, barcode, user_id, family_id, purchase_quantity, purchase_unit,
              total_purchase_amount, price_per_unit,
              initial_stock_quantity, initial_stock_date)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (
             product_name, category, quantity, unit, price_per_unit,
-            purchase_date, expiry_date, barcode, user_id, quantity, unit,
+            purchase_date, expiry_date, barcode, user_id, family_id, quantity, unit,
             total_purchase_amount, price_per_unit, quantity, purchase_date
         ))
         product_id = cursor.lastrowid
@@ -540,30 +585,25 @@ def update_product(product_id):
         # -------------------------------------------------
 
         connection.start_transaction()
+        family_id = get_active_family_id(cursor, user_id)
 
-        # -------------------------------------------------
-        # CHECK PRODUCT BELONGS TO LOGGED-IN USER
-        # -------------------------------------------------
-
-        cursor.execute("""
-            SELECT
-                id,
-                product_name,
-                category,
-                quantity,
-                unit,
-                price,
-                purchase_date,
-                expiry_date,
-                barcode
-            FROM products
-            WHERE id = %s
-              AND user_id = %s
-            FOR UPDATE
-        """, (
-            product_id,
-            user_id
-        ))
+        # Family members may update products belonging to their active family.
+        if family_id is not None:
+            cursor.execute("""
+                SELECT id, product_name, category, quantity, unit, price,
+                       purchase_date, expiry_date, barcode
+                FROM products
+                WHERE id = %s AND family_id = %s
+                FOR UPDATE
+            """, (product_id, family_id))
+        else:
+            cursor.execute("""
+                SELECT id, product_name, category, quantity, unit, price,
+                       purchase_date, expiry_date, barcode
+                FROM products
+                WHERE id = %s AND user_id = %s
+                FOR UPDATE
+            """, (product_id, user_id))
 
         existing_product = cursor.fetchone()
 
@@ -579,31 +619,28 @@ def update_product(product_id):
         # UPDATE PRODUCT
         # -------------------------------------------------
 
-        cursor.execute("""
-            UPDATE products
-            SET
-                product_name = %s,
-                category = %s,
-                quantity = %s,
-                unit = %s,
-                price = %s,
-                purchase_date = %s,
-                expiry_date = %s,
-                barcode = %s
-            WHERE id = %s
-              AND user_id = %s
-        """, (
-            product_name,
-            category,
-            quantity,
-            unit,
-            price,
-            purchase_date,
-            expiry_date,
-            barcode,
-            product_id,
-            user_id
-        ))
+        if family_id is not None:
+            cursor.execute("""
+                UPDATE products
+                SET product_name = %s, category = %s, quantity = %s,
+                    unit = %s, price = %s, purchase_date = %s,
+                    expiry_date = %s, barcode = %s
+                WHERE id = %s AND family_id = %s
+            """, (
+                product_name, category, quantity, unit, price,
+                purchase_date, expiry_date, barcode, product_id, family_id
+            ))
+        else:
+            cursor.execute("""
+                UPDATE products
+                SET product_name = %s, category = %s, quantity = %s,
+                    unit = %s, price = %s, purchase_date = %s,
+                    expiry_date = %s, barcode = %s
+                WHERE id = %s AND user_id = %s
+            """, (
+                product_name, category, quantity, unit, price,
+                purchase_date, expiry_date, barcode, product_id, user_id
+            ))
 
         if cursor.rowcount == 0:
             connection.commit()
@@ -685,11 +722,28 @@ def delete_product(product_id):
     try:
         # Start transaction
         connection.start_transaction()
+        family_id = get_active_family_id(cursor, user_id)
 
-        # -------------------------------------------------
-        # 1. Check that product belongs to logged-in user
-        # -------------------------------------------------
+        # Deleting a family-shared product would also affect the other member.
+        # Keep the existing destructive delete workflow disabled for family
+        # products until Purchases/Consumption/AI history are migrated safely.
+        if family_id is not None:
+            cursor.execute("""
+                SELECT id, product_name
+                FROM products
+                WHERE id = %s AND family_id = %s
+                FOR UPDATE
+            """, (product_id, family_id))
+            shared_product = cursor.fetchone()
+            if not shared_product:
+                connection.rollback()
+                return {"message": "Product not found in this family"}, 404
+            connection.rollback()
+            return {
+                "message": "This product is shared with your family. Product deletion is temporarily disabled while family transaction history is being prepared. No data was deleted."
+            }, 409
 
+        # Solo-user products retain the existing deletion behavior.
         cursor.execute("""
             SELECT id, product_name
             FROM products

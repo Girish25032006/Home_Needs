@@ -635,6 +635,7 @@ def login():
                 name,
                 email,
                 password_hash,
+                email_verified,
                 role
             FROM users
             WHERE email = %s

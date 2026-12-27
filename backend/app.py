@@ -14,6 +14,7 @@ import os
 import firebase_admin
 from firebase_admin import credentials, messaging
 from global_recipes import global_recipes_bp
+from family_management import family_bp
 from meal_planner import meal_planner_bp
 app = Flask(__name__)
 
@@ -166,7 +167,7 @@ app.config.update(
     SESSION_COOKIE_SECURE=True,
     SESSION_COOKIE_PATH="/",
 )
-
+app.register_blueprint(family_bp)
 app.register_blueprint(auth_bp)
 app.register_blueprint(global_recipes_bp)
 app.register_blueprint(meal_planner_bp)

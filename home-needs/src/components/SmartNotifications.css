@@ -172,3 +172,130 @@
     white-space: nowrap;
   }
 }
+
+
+/* Theme switch */
+.notifications-page .notification-theme-toggle{display:inline-flex;align-items:center;gap:7px;margin:10px 0 0 10px;padding:8px 12px;border:1px solid #cfe2ca;border-radius:999px;color:#176a40;background:#f5faf1;font:inherit;font-size:11px;font-weight:800;cursor:pointer;vertical-align:middle}
+.notifications-page .notification-theme-toggle:hover{filter:brightness(.97)}
+.notifications-page .notification-theme-toggle:focus-visible{outline:3px solid #15965355;outline-offset:2px}
+
+/* Dark theme: scoped to this module so the rest of the app is unchanged. */
+.notifications-page.dark-theme{color:#e6eee7;background:linear-gradient(145deg,#111b16 0%,#17251d 100%);color-scheme:dark}
+.notifications-page.dark-theme .notifications-hero{border-color:#34483a;background:linear-gradient(110deg,#202f25,#26392b)}
+.notifications-page.dark-theme .notifications-hero-icon{background:#49391f}
+.notifications-page.dark-theme .notifications-eyebrow,.notifications-page.dark-theme .editor-kicker{color:#a4c99f}
+.notifications-page.dark-theme .notifications-hero h1,.notifications-page.dark-theme .section-heading h2,.notifications-page.dark-theme .action-copy h2,.notifications-page.dark-theme .notification-title-row h3{color:#e5f2e6}
+.notifications-page.dark-theme .notifications-hero p,.notifications-page.dark-theme .action-copy p,.notifications-page.dark-theme .section-heading p,.notifications-page.dark-theme .notification-body>p{color:#b3c2b5}
+.notifications-page.dark-theme .hero-unread{color:#c0d5c1}
+.notifications-page.dark-theme .hero-unread strong{color:#8ee0a5}
+.notifications-page.dark-theme .hero-decoration{color:#344d37}
+.notifications-page.dark-theme .notification-message.error{color:#ffb4a9;border-color:#74443e;background:#382522}
+.notifications-page.dark-theme .notification-message.success{color:#a8e7b8;border-color:#315b3c;background:#203729}
+.notifications-page.dark-theme .notification-action-card{border-color:#3b4b3d}
+.notifications-page.dark-theme .enable-card{background:linear-gradient(135deg,#332d20,#3a3020)}
+.notifications-page.dark-theme .test-card{background:linear-gradient(135deg,#203329,#243c2c)}
+.notifications-page.dark-theme .action-icon{background:#344338}
+.notifications-page.dark-theme .settings-card,.notifications-page.dark-theme .product-settings-card,.notifications-page.dark-theme .summary-section,.notifications-page.dark-theme .notifications-list{border-color:#34463a;background:#1d2b22;box-shadow:0 5px 18px #0003}
+.notifications-page.dark-theme .section-icon{color:#a5e2ad;background:#2b4431}
+.notifications-page.dark-theme .section-icon.peach{color:#ffc27c;background:#493522}
+.notifications-page.dark-theme .setting-field,.notifications-page.dark-theme .preference-toggle{border-color:#3a4b3e;background:#24342a}
+.notifications-page.dark-theme .setting-field>span,.notifications-page.dark-theme .preference-toggle strong,.notifications-page.dark-theme .editor-toggles label,.notifications-page.dark-theme .editor-fields label{color:#d5e5d6}
+.notifications-page.dark-theme .setting-field small,.notifications-page.dark-theme .preference-toggle small{color:#a6b7a8}
+.notifications-page.dark-theme .setting-field select,.notifications-page.dark-theme .setting-field input,.notifications-page.dark-theme .product-search,.notifications-page.dark-theme .editor-fields input{border-color:#4a5d4d;color:#e5eee5;background:#17231b}
+.notifications-page.dark-theme .preference-toggle i{background:#58675a}
+.notifications-page.dark-theme .preference-toggle input:checked+i{background:#239b58}
+.notifications-page.dark-theme .outline-button,.notifications-page.dark-theme .cancel-button,.notifications-page.dark-theme .edit-button{border-color:#49634d;color:#b9e6bd;background:#293d2e}
+.notifications-page.dark-theme .product-panel{border-top-color:#3a4b3e}
+.notifications-page.dark-theme .product-row{border-color:#3a4b3e;background:#24342a}
+.notifications-page.dark-theme .product-row-icon{background:#344b37}
+.notifications-page.dark-theme .product-row-info strong{color:#e0eee1}
+.notifications-page.dark-theme .product-row-info small,.notifications-page.dark-theme .panel-state,.notifications-page.dark-theme .notification-details,.notifications-page.dark-theme .notification-footnote{color:#a5b5a7}
+.notifications-page.dark-theme .product-editor{border-color:#405844;background:#24382a}
+.notifications-page.dark-theme .editor-heading h3{color:#e2f0e3}
+.notifications-page.dark-theme .editor-heading p{color:#afc0b0}
+.notifications-page.dark-theme .icon-button{border-color:#4a5c4d;color:#d6e5d7;background:#293a2d}
+.notifications-page.dark-theme .summary-card small{color:#c1d0c2}
+.notifications-page.dark-theme .summary-card strong{color:#f0f7ef}
+.notifications-page.dark-theme .summary-card.urgent{border-color:#70443e;background:#382723}
+.notifications-page.dark-theme .summary-card.urgent>span{background:#56352f}
+.notifications-page.dark-theme .summary-card.upcoming{border-color:#69572f;background:#38311f}
+.notifications-page.dark-theme .summary-card.upcoming>span{background:#514126}
+.notifications-page.dark-theme .summary-card.expiry{border-color:#405d3d;background:#263727}
+.notifications-page.dark-theme .summary-card.expiry>span{background:#344d34}
+.notifications-page.dark-theme .summary-card.unread{border-color:#574568;background:#30263b}
+.notifications-page.dark-theme .summary-card.unread>span{background:#453353}
+.notifications-page.dark-theme .notification-filters button{border-color:#405344;color:#c2d1c3;background:#24342a}
+.notifications-page.dark-theme .notification-filters button.active{border-color:#229553;color:#fff;background:#16834b}
+.notifications-page.dark-theme .notification-item{border-color:#3a4c3e;border-left-color:#75ad79;background:#24342a}
+.notifications-page.dark-theme .notification-item.urgent{border-left-color:#e07868}
+.notifications-page.dark-theme .notification-item.soon{border-left-color:#d9ad52}
+.notifications-page.dark-theme .notification-item.is-read{background:#202e24}
+.notifications-page.dark-theme .notification-icon{background:#344a37}
+.notifications-page.dark-theme .notification-actions button{border-color:#49644d;color:#bde7c1;background:#2a3e2e}
+.notifications-page.dark-theme .notification-actions .delete-button{border-color:#74443e;color:#ffb5aa;background:#3b2825}
+.notifications-page.dark-theme .category-pill{color:#b9e9bf;background:#304a34}
+.notifications-page.dark-theme .category-pill.low-stock{color:#ffd28a;background:#514025}
+.notifications-page.dark-theme .category-pill.ai-prediction{color:#d9bdff;background:#403052}
+.notifications-page.dark-theme .empty-state{color:#afc0b1;background:#24342a}
+.notifications-page.dark-theme .empty-state strong{color:#d8ead9}
+.notifications-page.dark-theme .notification-theme-toggle{border-color:#5a704e;color:#ffe1a1;background:#39432b}
+.notifications-page.dark-theme button:focus-visible,.notifications-page.dark-theme input:focus-visible,.notifications-page.dark-theme select:focus-visible{outline-color:#83d99a}
+
+@media(max-width:700px){.notifications-page .notification-theme-toggle{margin:8px 0 0;font-size:10px}}
+
+
+/* Notification cards: consistent layout for AI, expiry and low-stock alerts */
+.notifications-page .notification-item {
+  grid-template-columns: 38px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 12px;
+}
+.notifications-page .notification-body { min-width: 0; }
+.notifications-page .notification-title-row { min-height: 20px; }
+.notifications-page .notification-body > p { margin: 5px 0 7px; }
+.notifications-page .notification-card-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin-top: 8px;
+  max-width: 100%;
+}
+.notifications-page .notification-card-footer .category-pill {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  text-align: center;
+}
+.notifications-page .notification-card-footer .mark-read-button {
+  align-self: flex-start;
+  min-width: 70px;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid #cfe2ca;
+  border-radius: 8px;
+  color: #176a40;
+  background: #f5faf1;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.notifications-page .notification-card-footer .mark-read-button:disabled { opacity: .55; cursor: wait; }
+.notifications-page .notification-card-footer .read-status {
+  align-self: flex-start;
+  color: #829084;
+  font-size: 10px;
+  font-weight: 700;
+}
+.notifications-page.dark-theme .notification-card-footer .mark-read-button {
+  border-color: #49644d;
+  color: #bde7c1;
+  background: #2a3e2e;
+}
+.notifications-page.dark-theme .notification-card-footer .read-status { color: #a5b5a7; }
+@media (max-width: 700px) {
+  .notifications-page .notification-item { grid-template-columns: 34px minmax(0, 1fr); gap: 8px; padding: 10px; }
+  .notifications-page .notification-card-footer .category-pill { font-size: 8px; }
+  .notifications-page .notification-card-footer .mark-read-button { min-height: 30px; font-size: 9px; }
+}

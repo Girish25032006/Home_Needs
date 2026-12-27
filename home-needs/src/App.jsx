@@ -97,6 +97,267 @@ import API_URL from './api'
 
 
 
+
+function AcceptFamilyInvitation() {
+  const token = new URLSearchParams(window.location.search).get('token') || ''
+  const [checking, setChecking] = useState(true)
+  const [needsLogin, setNeedsLogin] = useState(false)
+  const [message, setMessage] = useState('')
+  const [success, setSuccess] = useState(false)
+
+  const acceptInvitation = async () => {
+    if (!token) {
+      setMessage('The invitation link is missing its token. Please ask the family admin to send a new invitation.')
+      setChecking(false)
+      return
+    }
+
+    try {
+      const response = await fetch(`${API_URL}/family/invitations/accept`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ token })
+      })
+      const data = await response.json().catch(() => ({}))
+
+      if (!response.ok) {
+        if (response.status === 401) {
+          setNeedsLogin(true)
+          setMessage('Please log in or create an account using the email address that received this invitation.')
+        } else {
+          setMessage(data.message || 'Unable to accept this family invitation.')
+        }
+        return
+      }
+
+      setSuccess(true)
+      setMessage(data.message || 'You have successfully joined the family.')
+    } catch (error) {
+      console.error('Accept family invitation error:', error)
+      setMessage('Unable to connect to Home Needs. Please check your internet connection and try again.')
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  useEffect(() => {
+    let active = true
+    const checkSession = async () => {
+      if (!token) {
+        setMessage('The invitation link is missing its token. Please ask the family admin to send a new invitation.')
+        setChecking(false)
+        return
+      }
+      try {
+        const response = await fetch(`${API_URL}/api/me`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: { Accept: 'application/json' }
+        })
+        if (!active) return
+        if (response.ok) {
+          await acceptInvitation()
+        } else {
+          setNeedsLogin(true)
+          setMessage('Please log in or create an account using the email address that received this invitation.')
+          setChecking(false)
+        }
+      } catch (error) {
+        if (!active) return
+        console.error('Invitation session check error:', error)
+        setNeedsLogin(true)
+        setMessage('Please log in or create an account using the email address that received this invitation.')
+        setChecking(false)
+      }
+    }
+    checkSession()
+    return () => { active = false }
+  }, [])
+
+  const handleAuthSuccess = async (formData) => {
+    const endpoint = formData.mode === 'signup' ? '/api/signup' : '/api/login'
+    const response = await fetch(`${API_URL}${endpoint}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: formData.name,
+        email: formData.email,
+        phone: formData.phone,
+        password: formData.password,
+        accepted_terms: formData.accepted_terms,
+        accepted_privacy: formData.accepted_privacy
+      })
+    })
+
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      throw new Error(data.message || 'Authentication failed.')
+    }
+
+    if (formData.mode === 'signup' && data.requiresVerification) {
+      return {
+        requiresVerification: true,
+        email: data.email || formData.email,
+        message: data.message || 'Verification code sent to your email.'
+      }
+    }
+
+    const sessionResponse = await fetch(`${API_URL}/api/me`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: 'application/json' }
+    })
+    if (!sessionResponse.ok) {
+      throw new Error('Login succeeded, but the session could not be verified. Please try again.')
+    }
+
+    setChecking(true)
+    setNeedsLogin(false)
+    setMessage('Your account is verified. Accepting the family invitation...')
+    await acceptInvitation()
+    return { authenticated: true }
+  }
+
+  if (checking) {
+    return (
+      <div className="auth-loading">
+        <h2>Home Needs</h2>
+        <p>Checking your family invitation...</p>
+      </div>
+    )
+  }
+
+  if (success) {
+    return (
+      <div className="auth-loading">
+        <h2>Welcome to the family!</h2>
+        <p>{message}</p>
+        <button type="button" onClick={() => {
+          window.history.replaceState({}, '', '/')
+          window.location.reload()
+        }}>
+          Continue to Home Needs
+        </button>
+      </div>
+    )
+  }
+
+  if (needsLogin) {
+    return (
+      <>
+        <div className="auth-loading">
+          <h2>Join your Home Needs family</h2>
+          <p>{message}</p>
+        </div>
+        <Auth onAuthSuccess={handleAuthSuccess} />
+      </>
+    )
+  }
+
+  return (
+    <div className="auth-loading">
+      <h2>Family invitation</h2>
+      <p>{message}</p>
+      <button type="button" onClick={() => window.location.reload()}>
+        Try again
+      </button>
+    </div>
+  )
+}
+
+
+function FamilyManagement() {
+  const [family, setFamily] = useState(null)
+  const [members, setMembers] = useState([])
+  const [email, setEmail] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [sending, setSending] = useState(false)
+  const [notice, setNotice] = useState(null)
+
+  const loadFamily = async () => {
+    setLoading(true)
+    try {
+      const response = await fetch(`${API_URL}/family`, {
+        credentials: 'include',
+        headers: { Accept: 'application/json' }
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.message || 'Unable to load family details.')
+      setFamily(data.family || null)
+      setMembers(Array.isArray(data.members) ? data.members : [])
+    } catch (error) {
+      setNotice({ type: 'error', message: error.message })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { loadFamily() }, [])
+
+  const sendInvitation = async (event) => {
+    event.preventDefault()
+    if (!email.trim()) return
+    setSending(true)
+    setNotice(null)
+    try {
+      const response = await fetch(`${API_URL}/family/invitations`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ email: email.trim() })
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.message || 'Unable to send invitation.')
+      setEmail('')
+      setNotice({ type: 'success', message: data.message || 'Family invitation sent successfully.' })
+      await loadFamily()
+    } catch (error) {
+      setNotice({ type: 'error', message: error.message })
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <div style={{ maxWidth: 1100, margin: '0 auto', padding: '8px 0 30px' }}>
+      <div style={{ marginBottom: 24 }}>
+        <h1 style={{ color: '#075b3c', marginBottom: 6 }}>Family Management</h1>
+        <p style={{ color: '#64756b', margin: 0 }}>Manage your household members and invite people to join your family.</p>
+      </div>
+      {notice && <div role="status" style={{ padding: '13px 16px', borderRadius: 10, marginBottom: 18, background: notice.type === 'error' ? '#fff0ee' : '#eaf8ee', color: notice.type === 'error' ? '#a33125' : '#176b3b' }}>{notice.message}</div>}
+      {loading ? <p>Loading family details...</p> : !family ? <section style={{ background: '#fff', padding: 24, borderRadius: 16 }}>Family details could not be loaded. Please refresh and try again.</section> : <>
+        <section style={{ background: '#fff', border: '1px solid #e2eee5', borderRadius: 16, padding: 22, marginBottom: 20 }}>
+          <h2 style={{ marginTop: 0, color: '#075b3c' }}>{family.family_name}</h2>
+          <p style={{ color: '#68776d' }}>Active family members: <strong>{members.length}</strong></p>
+        </section>
+        <section style={{ background: '#fff', border: '1px solid #e2eee5', borderRadius: 16, padding: 22, marginBottom: 20 }}>
+          <h2 style={{ marginTop: 0, color: '#075b3c' }}>Invite a Family Member</h2>
+          <p style={{ color: '#68776d' }}>Enter their email address. They must accept the invitation using the same verified email.</p>
+          <form onSubmit={sendInvitation} style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <input type="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="Enter email address" style={{ flex: '1 1 280px', minWidth: 0, padding: '13px 14px', border: '1px solid #cddbd1', borderRadius: 9, fontSize: 15 }} />
+            <button type="submit" disabled={sending} style={{ border: 0, borderRadius: 9, padding: '12px 22px', background: '#16834f', color: '#fff', fontWeight: 700, cursor: sending ? 'wait' : 'pointer' }}>{sending ? 'Sending...' : 'Send Invitation'}</button>
+          </form>
+          <small style={{ display: 'block', marginTop: 12, color: '#7b887f' }}>Invitation link expires after 24 hours.</small>
+        </section>
+        <section style={{ background: '#fff', border: '1px solid #e2eee5', borderRadius: 16, padding: 22 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <h2 style={{ margin: 0, color: '#075b3c' }}>Family Members</h2>
+            <button type="button" onClick={loadFamily} style={{ border: '1px solid #cddbd1', background: '#f7fbf7', borderRadius: 8, padding: '8px 13px', cursor: 'pointer' }}>Refresh</button>
+          </div>
+          {members.length === 0 ? <p>No active family members found.</p> : members.map(member => (
+            <div key={member.member_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '15px 0', borderBottom: '1px solid #edf2ee' }}>
+              <div><strong style={{ display: 'block', color: '#263c30' }}>{member.name}</strong><span style={{ color: '#718077', fontSize: 13 }}>{member.email}</span></div>
+              <span style={{ background: '#eaf7ee', color: '#167244', padding: '6px 11px', borderRadius: 20, fontSize: 12, fontWeight: 700, textTransform: 'capitalize' }}>{member.role}</span>
+            </div>
+          ))}
+        </section>
+      </>}
+    </div>
+  )
+}
+
 function App() {
 
 
@@ -108,6 +369,13 @@ function App() {
   // Render the dedicated reset page before the normal authentication flow.
 
 
+
+  const isAcceptFamilyInvitationPage =
+    window.location.pathname === '/accept-family-invitation'
+
+  if (isAcceptFamilyInvitationPage) {
+    return <AcceptFamilyInvitation />
+  }
 
   const isResetPasswordPage =
 
@@ -257,7 +525,7 @@ function App() {
       setMealCookingOpen(true)
     }
 
-    if (['admin-ingredients', 'admin-images', 'meal-images'].includes(page)) {
+    if (['admin-ingredients', 'admin-images', 'meal-images', 'family-management'].includes(page)) {
       setAdminManagementOpen(true)
     }
   }, [page])
@@ -4076,7 +4344,7 @@ function App() {
                   <button
                     type="button"
                     className={`nav-item meal-cooking-toggle ${
-                      ['admin-ingredients', 'admin-images', 'meal-images'].includes(page)
+                      ['admin-ingredients', 'admin-images', 'meal-images', 'family-management'].includes(page)
                         ? 'active'
                         : ''
                     }`}
@@ -4096,6 +4364,18 @@ function App() {
 
                   {adminManagementOpen && (
                     <div className="meal-cooking-submenu" id="admin-management-submenu">
+                      <button
+                        type="button"
+                        className={`nav-subitem ${page === 'family-management' ? 'active' : ''}`}
+                        onClick={() => {
+                          setPage('family-management')
+                          closeMobileSidebar()
+                        }}
+                      >
+                        <span className="nav-subitem-icon" aria-hidden="true">👨‍👩‍👧‍👦</span>
+                        <span>Family Management</span>
+                      </button>
+
                       <button
                         type="button"
                         className={`nav-subitem ${page === 'admin-ingredients' ? 'active' : ''}`}
@@ -5412,6 +5692,7 @@ function App() {
           {page === 'meal-images' && user?.role === 'admin' && (
             <MealImageGallery />
           )}
+          {page === 'family-management' && user?.role === 'admin' && <FamilyManagement />}
 
 
 

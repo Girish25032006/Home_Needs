@@ -70,6 +70,15 @@ function SmartNotifications() {
   const [savingProduct, setSavingProduct] = useState(false)
   const [busyId, setBusyId] = useState(null)
   const [filter, setFilter] = useState('All')
+  const [darkMode, setDarkMode] = useState(() => {
+    try { return localStorage.getItem('home-needs-notifications-theme') === 'dark' }
+    catch { return false }
+  })
+
+  useEffect(() => {
+    try { localStorage.setItem('home-needs-notifications-theme', darkMode ? 'dark' : 'light') }
+    catch { /* Theme still works for this session if storage is unavailable. */ }
+  }, [darkMode])
 
   const fetchNotifications = useCallback(async (showLoader = true) => {
     if (showLoader) setLoading(true)
@@ -213,17 +222,7 @@ function SmartNotifications() {
     finally { setBusyId(null) }
   }
 
-  const deleteNotification = async id => {
-    setBusyId(id)
-    try {
-      const response = await fetch(`${API_URL}/notifications/${id}`, {
-        method: 'DELETE', credentials: 'include'
-      })
-      await readResponse(response, 'Unable to delete notification')
-      await fetchNotifications(false)
-    } catch (err) { setError(err.message) }
-    finally { setBusyId(null) }
-  }
+
 
   const editProduct = product => {
     setSelectedProduct({
@@ -284,7 +283,7 @@ function SmartNotifications() {
   const unreadVisibleCount = notifications.filter(item => !item.is_read).length
 
   return (
-    <main className="notifications-page">
+    <main className={`notifications-page ${darkMode ? 'dark-theme' : 'light-theme'}`} data-theme={darkMode ? 'dark' : 'light'}>
       <header className="notifications-hero">
         <div className="notifications-hero-icon">🔔</div>
         <div className="notifications-hero-content">
@@ -292,6 +291,9 @@ function SmartNotifications() {
           <h1>Smart Notifications</h1>
           <p>Helpful household alerts for expiry, stock levels and AI predictions.</p>
           <span className="hero-unread"><strong>{unreadCount}</strong> unread notifications</span>
+          <button className="notification-theme-toggle" type="button" onClick={() => setDarkMode(value => !value)} aria-pressed={darkMode} aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}>
+            <span aria-hidden="true">{darkMode ? '☀️' : '🌙'}</span> {darkMode ? 'Light mode' : 'Dark mode'}
+          </button>
         </div>
         <div className="hero-decoration" aria-hidden="true">✦</div>
       </header>
@@ -374,9 +376,25 @@ function SmartNotifications() {
             const category = getCategory(type)
             const urgency = getUrgency(type)
             return <article className={`notification-item ${urgency} ${item.is_read ? 'is-read' : 'is-unread'}`} key={item.id}>
-              <div className="notification-icon">{getIcon(type)}</div>
-              <div className="notification-body"><div className="notification-title-row"><h3>{item.title || category}</h3>{!item.is_read && <span className="unread-dot" title="Unread" />}</div><p>{item.message || 'You have a new household reminder.'}</p><div className="notification-details"><span>{item.product_name || 'Household product'}</span><span>{formatDate(item.created_at || item.notification_date)}</span></div></div>
-              <div className="notification-actions"><span className={`category-pill ${category.toLowerCase().replaceAll(' ', '-')}`}>{category}</span>{!item.is_read && <button onClick={() => markAsRead(item.id)} disabled={busyId === item.id}>Mark read</button>}<button className="delete-button" onClick={() => deleteNotification(item.id)} disabled={busyId === item.id}>Delete</button></div>
+              <div className="notification-icon" aria-hidden="true">{getIcon(type)}</div>
+              <div className="notification-body">
+                <div className="notification-title-row">
+                  <h3>{item.title || category}</h3>
+                  {!item.is_read && <span className="unread-dot" title="Unread" aria-label="Unread" />}
+                </div>
+                <p>{item.message || 'You have a new household reminder.'}</p>
+                <div className="notification-details">
+                  <span>{item.product_name || 'Household product'}</span>
+                  <span>{formatDate(item.created_at || item.notification_date)}</span>
+                </div>
+                <div className="notification-card-footer">
+                  <span className={`category-pill ${category.toLowerCase().replaceAll(' ', '-')}`}>{category}</span>
+                  {!item.is_read && <button className="mark-read-button" onClick={() => markAsRead(item.id)} disabled={busyId === item.id}>
+                    {busyId === item.id ? 'Updating…' : 'Mark read'}
+                  </button>}
+                  {item.is_read && <span className="read-status">Read</span>}
+                </div>
+              </div>
             </article>
           })}</div>}
       </section>

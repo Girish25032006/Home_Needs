@@ -3,10 +3,11 @@ import os
 import re
 import secrets
 import hashlib
-import smtplib
+import json
+import urllib.request
+import urllib.error
 
 from datetime import datetime, timedelta
-from email.message import EmailMessage
 
 from dotenv import load_dotenv
 from flask import Blueprint, request, jsonify, session
@@ -18,11 +19,9 @@ load_dotenv()
 
 family_bp = Blueprint('family', __name__)
 
-# Use the same SMTP environment settings as auth.py
-SMTP_HOST = os.getenv('SMTP_HOST', 'smtp.gmail.com')
-SMTP_PORT = int(os.getenv('SMTP_PORT', '587'))
-SMTP_EMAIL = os.getenv('SMTP_EMAIL', '')
-SMTP_APP_PASSWORD = os.getenv('SMTP_APP_PASSWORD', '')
+# Google Apps Script email service (HTTPS)
+GOOGLE_APPS_SCRIPT_URL = os.getenv('GOOGLE_APPS_SCRIPT_URL', '').strip()
+HOMYCARE_EMAIL_SECRET = os.getenv('HOMYCARE_EMAIL_SECRET', '').strip()
 
 FRONTEND_URL = os.getenv(
     'FRONTEND_URL',
@@ -57,73 +56,60 @@ def get_active_family_id(cursor, user_id):
 # ============================================================
 
 def send_family_invitation_email(email, family_name, inviter_name, invitation_link):
+    """Send a family invitation through the Google Apps Script HTTPS endpoint."""
 
-    if not SMTP_EMAIL or not SMTP_APP_PASSWORD:
+    if not GOOGLE_APPS_SCRIPT_URL:
+        raise RuntimeError('GOOGLE_APPS_SCRIPT_URL is not configured in Render.')
+
+    if not HOMYCARE_EMAIL_SECRET:
+        raise RuntimeError('HOMYCARE_EMAIL_SECRET is not configured in Render.')
+
+    if not GOOGLE_APPS_SCRIPT_URL.startswith('https://script.google.com/macros/s/') or not GOOGLE_APPS_SCRIPT_URL.endswith('/exec'):
+        raise RuntimeError('GOOGLE_APPS_SCRIPT_URL must be the deployed Apps Script /exec URL.')
+
+    payload = {
+        'secret': HOMYCARE_EMAIL_SECRET,
+        'email': email,
+        'familyName': family_name,
+        'inviterName': inviter_name,
+        'invitationLink': invitation_link
+    }
+
+    request_data = json.dumps(payload).encode('utf-8')
+    req = urllib.request.Request(
+        GOOGLE_APPS_SCRIPT_URL,
+        data=request_data,
+        headers={
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+        },
+        method='POST'
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            response_text = response.read().decode('utf-8')
+    except urllib.error.HTTPError as error:
+        error_body = error.read().decode('utf-8', errors='replace')
         raise RuntimeError(
-            'SMTP_EMAIL and SMTP_APP_PASSWORD are not configured.'
+            f'Google Apps Script returned HTTP {error.code}: {error_body[:500]}'
+        ) from error
+    except urllib.error.URLError as error:
+        raise RuntimeError(
+            f'Could not connect to Google Apps Script: {error.reason}'
+        ) from error
+
+    try:
+        result = json.loads(response_text)
+    except json.JSONDecodeError as error:
+        raise RuntimeError(
+            'Google Apps Script returned an unexpected response. Check that the Web App is deployed and accessible.'
+        ) from error
+
+    if not result.get('success'):
+        raise RuntimeError(
+            result.get('message', 'Google Apps Script could not send the invitation email.')
         )
-
-    message = EmailMessage()
-
-    message['Subject'] = f'Invitation to join {family_name} on Home Needs'
-    message['From'] = SMTP_EMAIL
-    message['To'] = email
-
-    message.set_content(f"""
-Hello,
-
-{inviter_name} has invited you to join the family "{family_name}"
-on Home Needs.
-
-Click the link below to accept the invitation:
-
-{invitation_link}
-
-This invitation expires in 24 hours.
-
-If you were not expecting this invitation, you can ignore this email.
-
-Regards,
-Home Needs Team
-""")
-
-    html_content = f"""
-    <!DOCTYPE html>
-    <html>
-    <body style="font-family:Arial;background:#f2f8f3;padding:24px">
-        <div style="max-width:520px;margin:auto;background:white;
-                    padding:32px;border-radius:16px;text-align:center">
-            <h1 style="color:#07583c">Home Needs</h1>
-
-            <h2>Family Invitation</h2>
-
-            <p>{inviter_name} invited you to join:</p>
-
-            <h3 style="color:#159957">{family_name}</h3>
-
-            <p>Join your family and manage household needs together.</p>
-
-            <a href="{invitation_link}"
-               style="display:inline-block;background:#159957;
-                      color:white;padding:14px 25px;
-                      text-decoration:none;border-radius:8px">
-                Accept Invitation
-            </a>
-
-            <p style="margin-top:24px;font-size:13px;color:#666">
-                This invitation expires in 24 hours.
-            </p>
-        </div>
-    </body>
-    </html>
-    """
-
-    message.add_alternative(html_content, subtype='html')
-
-    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as server:
-        server.starttls()
-        server.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
-        server.send_message(message)
 
 
 # ============================================================

@@ -68,6 +68,7 @@ import Settings from './components/Settings'
 
 
 import AnalyticsDashboard from './components/AnalyticsDashboard'
+import AuditLog from './components/AuditLog'
 
 import AddToShoppingList from './components/AddToShoppingList'
 
@@ -4040,6 +4041,14 @@ function App() {
 
 
 
+    {
+      id: 'audit-log',
+      icon: '🧾',
+      label: 'Audit Log'
+    },
+
+
+
   ]
 
 
@@ -5683,6 +5692,7 @@ function App() {
 
 
           )}
+          {page === 'audit-log' && <AuditLog />}
           {page === 'admin-ingredients' && user?.role === 'admin' && (
             <AdminIngredientManagement />
           )}
@@ -7776,7 +7786,6 @@ setPage('add')
 
 
 }
-
 
 
 

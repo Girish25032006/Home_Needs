@@ -2,6 +2,7 @@
 from flask import Blueprint, jsonify, request, session
 from database import get_connection
 from ingredient_matching import ingredient_key
+from family_scope import get_active_family_id
 from collections import deque
 import math
 import re
@@ -294,7 +295,13 @@ def get_cooking_consumption_predictions():
             "message": "Unauthorized"
         }), 401
 
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+
     try:
+        # The database cursor must exist before resolving family membership.
+        family_id = get_active_family_id(cursor, user_id)
+
         forecast_days = int(
             request.args.get("forecast_days", 30)
         )
@@ -310,6 +317,8 @@ def get_cooking_consumption_predictions():
             raise ValueError
 
     except (TypeError, ValueError):
+        cursor.close()
+        connection.close()
         return jsonify({
             "success": False,
             "message": (
@@ -317,9 +326,6 @@ def get_cooking_consumption_predictions():
                 "and lookback_days must be 1-730."
             )
         }), 400
-
-    connection = get_connection()
-    cursor = connection.cursor(dictionary=True)
 
     try:
         cursor.execute("""
@@ -350,13 +356,22 @@ def get_cooking_consumption_predictions():
 
             LEFT JOIN meals m
                 ON m.id = h.meal_id
-                AND m.user_id = h.user_id
+                AND (
+                    (%s IS NOT NULL AND m.family_id = %s)
+                    OR (%s IS NULL AND m.user_id = h.user_id)
+                )
 
             LEFT JOIN products p
                 ON p.id = mi.product_id
-                AND p.user_id = h.user_id
+                AND (
+                    (%s IS NOT NULL AND p.family_id = %s)
+                    OR (%s IS NULL AND p.user_id = h.user_id)
+                )
 
-            WHERE h.user_id = %s
+            WHERE (
+                (%s IS NOT NULL AND h.family_id = %s)
+                OR (%s IS NULL AND h.user_id = %s)
+            )
 
               AND h.cooked_at >= DATE_SUB(
                   CURDATE(),
@@ -373,7 +388,12 @@ def get_cooking_consumption_predictions():
                 h.id DESC,
                 mi.id ASC
 
-        """, (user_id, lookback_days))
+        """, (
+            family_id, family_id, family_id,
+            family_id, family_id, family_id,
+            family_id, family_id, family_id, user_id,
+            lookback_days
+        ))
 
         rows = cursor.fetchall() or []
 
@@ -595,8 +615,7 @@ def get_cooking_consumption_predictions():
 
             "notes": [
 
-                "Only the logged-in user's cooking history, "
-                "recipes and inventory are used.",
+                "Only the authenticated user's active family (or personal account when not in a family) is used.",
 
                 "Recipe quantities are scaled using the actual "
                 "servings cooked.",

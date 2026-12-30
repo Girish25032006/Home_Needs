@@ -1,6 +1,7 @@
 from datetime import datetime, date, timedelta
 from flask import Blueprint, request, jsonify, session
 from database import get_connection
+from family_scope import get_active_family_id
 
 meal_planner_bp = Blueprint("meal_planner", __name__, url_prefix="/meal-planner")
 VALID_MEAL_TYPES = {"Breakfast", "Lunch", "Dinner", "Snacks"}
@@ -19,28 +20,41 @@ def _parse_date(value):
         return None
 
 
-def _get_or_create_plan(cursor, user_id, plan_date):
-    cursor.execute(
-        "SELECT id FROM meal_plans WHERE user_id=%s AND plan_date=%s",
-        (user_id, plan_date),
-    )
+def _get_or_create_plan(cursor, user_id, plan_date, family_id=None):
+    if family_id is not None:
+        cursor.execute(
+            "SELECT id FROM meal_plans WHERE family_id=%s AND plan_date=%s ORDER BY id LIMIT 1",
+            (family_id, plan_date),
+        )
+    else:
+        cursor.execute(
+            "SELECT id FROM meal_plans WHERE user_id=%s AND plan_date=%s ORDER BY id LIMIT 1",
+            (user_id, plan_date),
+        )
     row = cursor.fetchone()
     if row:
         return row["id"]
     cursor.execute(
-        "INSERT INTO meal_plans (user_id, plan_date) VALUES (%s, %s)",
-        (user_id, plan_date),
+        "INSERT INTO meal_plans (user_id, family_id, plan_date) VALUES (%s, %s, %s)",
+        (user_id, family_id, plan_date),
     )
     return cursor.lastrowid
 
 
-def _validate_recipe(cursor, user_id, source, recipe_id):
+def _validate_recipe(cursor, user_id, source, recipe_id, family_id=None):
     if source == "own":
-        cursor.execute(
-            """SELECT id, meal_name AS recipe_name, meal_type, servings
-               FROM meals WHERE id=%s AND user_id=%s LIMIT 1""",
-            (recipe_id, user_id),
-        )
+        if family_id is not None:
+            cursor.execute(
+                """SELECT id, meal_name AS recipe_name, meal_type, servings
+                   FROM meals WHERE id=%s AND family_id=%s LIMIT 1""",
+                (recipe_id, family_id),
+            )
+        else:
+            cursor.execute(
+                """SELECT id, meal_name AS recipe_name, meal_type, servings
+                   FROM meals WHERE id=%s AND user_id=%s LIMIT 1""",
+                (recipe_id, user_id),
+            )
     else:
         cursor.execute(
             """SELECT id, recipe_name, meal_type, servings
@@ -99,6 +113,7 @@ def get_meal_plan():
 
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
+    family_id = get_active_family_id(cursor, user_id)
     try:
         cursor.execute(
             """SELECT mpi.id, mpi.plan_id, mp.plan_date, mpi.recipe_source,
@@ -112,15 +127,20 @@ def get_meal_plan():
                JOIN meal_plans mp ON mp.id=mpi.plan_id
                LEFT JOIN meals m
                  ON mpi.recipe_source='own' AND m.id=mpi.recipe_id
-                AND m.user_id=mp.user_id
+                AND ((%s IS NOT NULL AND m.family_id=%s)
+                     OR (%s IS NULL AND m.user_id=mp.user_id))
                LEFT JOIN global_recipes gr
                  ON mpi.recipe_source='global' AND gr.id=mpi.recipe_id
                 AND gr.status='approved'
-               WHERE mp.user_id=%s AND mp.plan_date BETWEEN %s AND %s
+               WHERE ((%s IS NOT NULL AND mp.family_id=%s)
+                      OR (%s IS NULL AND mp.user_id=%s))
+                 AND mp.plan_date BETWEEN %s AND %s
                ORDER BY mp.plan_date,
                  FIELD(mpi.meal_type,'Breakfast','Lunch','Dinner','Snacks'),
                  mpi.id""",
-            (user_id, start_date, end_date),
+            (family_id, family_id, family_id,
+             family_id, family_id, family_id, user_id,
+             start_date, end_date),
         )
         items = [_format_item(row) for row in (cursor.fetchall() or [])]
         return jsonify({
@@ -161,13 +181,14 @@ def add_meal_plan_item():
 
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
+    family_id = get_active_family_id(cursor, user_id)
     try:
         conn.start_transaction()
-        recipe = _validate_recipe(cursor, user_id, source, recipe_id)
+        recipe = _validate_recipe(cursor, user_id, source, recipe_id, family_id)
         if not recipe:
             conn.rollback()
             return jsonify({"error": "Recipe not found, not owned by you, or community recipe is not approved"}), 404
-        plan_id = _get_or_create_plan(cursor, user_id, plan_date)
+        plan_id = _get_or_create_plan(cursor, user_id, plan_date, family_id)
         cursor.execute(
             """INSERT INTO meal_plan_items
                (plan_id, recipe_source, recipe_id, meal_type, servings, status)
@@ -176,8 +197,8 @@ def add_meal_plan_item():
         )
         item_id = cursor.lastrowid
         cursor.execute(
-            "UPDATE meal_plans SET updated_at=NOW() WHERE id=%s AND user_id=%s",
-            (plan_id, user_id),
+            "UPDATE meal_plans SET updated_at=NOW() WHERE id=%s",
+            (plan_id,),
         )
         conn.commit()
         return jsonify({
@@ -224,13 +245,16 @@ def update_meal_plan_item(item_id):
 
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
+    family_id = get_active_family_id(cursor, user_id)
     try:
         conn.start_transaction()
         cursor.execute(
             """SELECT mpi.id, mpi.plan_id FROM meal_plan_items mpi
                JOIN meal_plans mp ON mp.id=mpi.plan_id
-               WHERE mpi.id=%s AND mp.user_id=%s FOR UPDATE""",
-            (item_id, user_id),
+               WHERE mpi.id=%s
+                 AND ((%s IS NOT NULL AND mp.family_id=%s)
+                      OR (%s IS NULL AND mp.user_id=%s)) FOR UPDATE""",
+            (item_id, family_id, family_id, family_id, user_id),
         )
         item = cursor.fetchone()
         if not item:
@@ -270,13 +294,16 @@ def delete_meal_plan_item(item_id):
         return jsonify({"message": "Unauthorized"}), 401
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
+    family_id = get_active_family_id(cursor, user_id)
     try:
         conn.start_transaction()
         cursor.execute(
             """SELECT mpi.plan_id FROM meal_plan_items mpi
                JOIN meal_plans mp ON mp.id=mpi.plan_id
-               WHERE mpi.id=%s AND mp.user_id=%s FOR UPDATE""",
-            (item_id, user_id),
+               WHERE mpi.id=%s
+                 AND ((%s IS NOT NULL AND mp.family_id=%s)
+                      OR (%s IS NULL AND mp.user_id=%s)) FOR UPDATE""",
+            (item_id, family_id, family_id, family_id, user_id),
         )
         item = cursor.fetchone()
         if not item:
@@ -314,9 +341,11 @@ def get_planned_recipe_availability(item_id):
                    mp.user_id, mp.plan_date
             FROM meal_plan_items mpi
             JOIN meal_plans mp ON mp.id = mpi.plan_id
-            WHERE mpi.id = %s AND mp.user_id = %s
+            WHERE mpi.id = %s
+              AND ((%s IS NOT NULL AND mp.family_id = %s)
+                   OR (%s IS NULL AND mp.user_id = %s))
             LIMIT 1
-        """, (item_id, user_id))
+        """, (item_id, family_id, family_id, family_id, user_id))
         planned = cursor.fetchone()
 
         if not planned:
@@ -328,9 +357,11 @@ def get_planned_recipe_availability(item_id):
         if source == "own":
             cursor.execute("""
                 SELECT id, meal_name AS recipe_name, servings
-                FROM meals WHERE id = %s AND user_id = %s
+                FROM meals WHERE id = %s
+                  AND ((%s IS NOT NULL AND family_id = %s)
+                       OR (%s IS NULL AND user_id = %s))
                 LIMIT 1
-            """, (recipe_id, user_id))
+            """, (recipe_id, family_id, family_id, family_id, user_id))
             recipe = cursor.fetchone()
             ingredient_table = "meal_ingredients"
             fk_column = "meal_id"
@@ -379,9 +410,10 @@ def get_planned_recipe_availability(item_id):
         cursor.execute("""
             SELECT id, product_name, quantity, unit
             FROM products
-            WHERE user_id = %s
+            WHERE ((%s IS NOT NULL AND family_id = %s)
+                   OR (%s IS NULL AND user_id = %s))
             ORDER BY id
-        """, (user_id,))
+        """, (family_id, family_id, family_id, user_id))
         products = cursor.fetchall() or []
 
         # Conversion factors use the same unit conventions as the cooking API.
@@ -629,6 +661,7 @@ def add_missing_ingredient_to_shopping_list(item_id):
 
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
+    family_id = get_active_family_id(cursor, user_id)
     try:
         conn.start_transaction()
 
@@ -636,9 +669,11 @@ def add_missing_ingredient_to_shopping_list(item_id):
             SELECT mpi.id
             FROM meal_plan_items mpi
             JOIN meal_plans mp ON mp.id = mpi.plan_id
-            WHERE mpi.id = %s AND mp.user_id = %s
+            WHERE mpi.id = %s
+              AND ((%s IS NOT NULL AND mp.family_id = %s)
+                   OR (%s IS NULL AND mp.user_id = %s))
             FOR UPDATE
-        """, (item_id, user_id))
+        """, (item_id, family_id, family_id, family_id, user_id))
         if not cursor.fetchone():
             conn.rollback()
             return jsonify({"error": "Planned recipe not found"}), 404
@@ -646,9 +681,11 @@ def add_missing_ingredient_to_shopping_list(item_id):
         cursor.execute("""
             SELECT id, product_name, unit
             FROM products
-            WHERE id = %s AND user_id = %s
+            WHERE id = %s
+              AND ((%s IS NOT NULL AND family_id = %s)
+                   OR (%s IS NULL AND user_id = %s))
             FOR UPDATE
-        """, (product_id, user_id))
+        """, (product_id, family_id, family_id, family_id, user_id))
         product = cursor.fetchone()
         if not product:
             conn.rollback()
@@ -657,10 +694,12 @@ def add_missing_ingredient_to_shopping_list(item_id):
         cursor.execute("""
             SELECT id, required_quantity
             FROM shopping_list
-            WHERE product_id = %s AND user_id = %s AND status = 'Pending'
+            WHERE product_id = %s AND status = 'Pending'
+              AND ((%s IS NOT NULL AND family_id = %s)
+                   OR (%s IS NULL AND user_id = %s))
             ORDER BY id ASC
             FOR UPDATE
-        """, (product_id, user_id))
+        """, (product_id, family_id, family_id, family_id, user_id))
         pending = cursor.fetchall() or []
 
         if pending:
@@ -669,21 +708,21 @@ def add_missing_ingredient_to_shopping_list(item_id):
             cursor.execute("""
                 UPDATE shopping_list
                 SET required_quantity = %s
-                WHERE id = %s AND user_id = %s
-            """, (combined, keep_id, user_id))
+                WHERE id = %s
+            """, (combined, keep_id))
             duplicate_ids = [row["id"] for row in pending[1:]]
             if duplicate_ids:
                 placeholders = ",".join(["%s"] * len(duplicate_ids))
                 cursor.execute(
-                    f"DELETE FROM shopping_list WHERE id IN ({placeholders}) AND user_id = %s",
-                    tuple(duplicate_ids) + (user_id,)
+                    f"DELETE FROM shopping_list WHERE id IN ({placeholders})",
+                    tuple(duplicate_ids)
                 )
             action = "updated"
         else:
             cursor.execute("""
-                INSERT INTO shopping_list (product_id, required_quantity, status, user_id)
-                VALUES (%s, %s, 'Pending', %s)
-            """, (product_id, missing_quantity, user_id))
+                INSERT INTO shopping_list (product_id, required_quantity, status, user_id, family_id)
+                VALUES (%s, %s, 'Pending', %s, %s)
+            """, (product_id, missing_quantity, user_id, family_id))
             action = "added"
 
         conn.commit()

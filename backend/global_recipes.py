@@ -1,6 +1,7 @@
 
 from flask import Blueprint, request, jsonify, session
 from database import get_connection
+from family_scope import get_active_family_id
 import re
 from ingredient_matching import (
     ingredient_key,
@@ -539,6 +540,7 @@ def share_personal_meal(meal_id):
 
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
+    family_id = get_active_family_id(cursor, user_id)
 
     try:
         cursor.execute("""
@@ -556,9 +558,11 @@ def share_personal_meal(meal_id):
             FROM meals m
             LEFT JOIN user_meal_images umi
                 ON umi.meal_id = m.id AND umi.user_id = m.user_id
-            WHERE m.id = %s AND m.user_id = %s
+            WHERE m.id = %s
+              AND ((%s IS NOT NULL AND m.family_id = %s)
+                   OR (%s IS NULL AND m.user_id = %s))
             LIMIT 1
-        """, (meal_id, user_id))
+        """, (meal_id, family_id, family_id, family_id, user_id))
         meal = cursor.fetchone()
 
         if not meal:
@@ -1324,6 +1328,7 @@ def add_global_recipe_to_my_meals(recipe_id):
 
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
+    family_id = get_active_family_id(cursor, user_id)
 
     try:
         # Lock the approved global recipe while making the copy.
@@ -1389,10 +1394,11 @@ def add_global_recipe_to_my_meals(recipe_id):
         cursor.execute("""
             SELECT id
             FROM meals
-            WHERE user_id = %s
-              AND meal_name = %s
+            WHERE ((%s IS NOT NULL AND family_id = %s)
+                   OR (%s IS NULL AND user_id = %s))
+              AND LOWER(TRIM(meal_name)) = LOWER(TRIM(%s))
             LIMIT 1
-        """, (user_id, recipe["recipe_name"]))
+        """, (family_id, family_id, family_id, user_id, recipe["recipe_name"]))
 
         existing_meal = cursor.fetchone()
 
@@ -1416,9 +1422,10 @@ def add_global_recipe_to_my_meals(recipe_id):
                 cooking_type,
                 meal_type,
                 user_id,
+                family_id,
                 servings
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (
             recipe["recipe_name"],
             recipe["description"],
@@ -1428,6 +1435,7 @@ def add_global_recipe_to_my_meals(recipe_id):
             recipe["cooking_type"],
             recipe.get("meal_type") or "Uncategorized",
             user_id,
+            family_id,
             recipe.get("servings") or 1
         ))
 
@@ -1437,8 +1445,10 @@ def add_global_recipe_to_my_meals(recipe_id):
         cursor.execute("""
             SELECT id, product_name, unit
             FROM products
-            WHERE user_id = %s
-        """, (user_id,))
+            WHERE ((%s IS NOT NULL AND family_id = %s)
+                   OR (%s IS NULL AND user_id = %s))
+            ORDER BY id
+        """, (family_id, family_id, family_id, user_id))
 
         products = cursor.fetchall()
         alias_map = get_ingredient_alias_map(cursor)

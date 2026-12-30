@@ -179,7 +179,8 @@ def get_family_details():
             'success': True,
             'family': family,
             'members': members,
-            'active_member_count': len(members)
+            'active_member_count': len(members),
+            'current_member_role': next((member.get('role') for member in members if int(member.get('user_id') or 0) == int(user_id)), 'member')
         }), 200
 
     except Exception as e:

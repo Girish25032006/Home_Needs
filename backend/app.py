@@ -15,6 +15,7 @@ import firebase_admin
 from firebase_admin import credentials, messaging
 from global_recipes import global_recipes_bp
 from meal_planner import meal_planner_bp
+from family_management import family_bp
 app = Flask(__name__)
 
 
@@ -168,6 +169,7 @@ app.config.update(
 )
 
 app.register_blueprint(auth_bp)
+app.register_blueprint(family_bp)
 app.register_blueprint(global_recipes_bp)
 app.register_blueprint(meal_planner_bp)
 app.register_blueprint(cooking_prediction_bp)
@@ -229,8 +231,131 @@ print("Firebase Admin SDK initialized successfully.")
 
 
 # -----------------------------------
+# FAMILY ACCESS HELPER (PRODUCT MANAGEMENT ONLY)
+# -----------------------------------
+
+def get_active_family_id(cursor, user_id):
+    """Return the active family ID for this user, or None for a solo user."""
+    cursor.execute("""
+        SELECT family_id
+        FROM family_members
+        WHERE user_id = %s
+          AND status = 'active'
+        ORDER BY id
+        LIMIT 1
+    """, (user_id,))
+    row = cursor.fetchone()
+    if not row:
+        return None
+    if isinstance(row, dict):
+        return row.get('family_id')
+    return row[0]
+
+
+def get_active_family_role(cursor, user_id):
+    """Return the current user's active family role, or None for solo users."""
+    cursor.execute("""
+        SELECT role
+        FROM family_members
+        WHERE user_id = %s AND status = 'active'
+        ORDER BY id
+        LIMIT 1
+    """, (user_id,))
+    row = cursor.fetchone()
+    if not row:
+        return None
+    return row.get('role') if isinstance(row, dict) else row[0]
+
+
+# -----------------------------------
 # GET ALL PRODUCTS
 # -----------------------------------
+
+# -----------------------------------
+# AUDIT LOGGING
+# -----------------------------------
+def record_audit_event(cursor, user_id, action, module, entity_type,
+                       entity_id=None, entity_name=None, description=None,
+                       family_id=None, metadata=None):
+    """Write an audit event in the caller's transaction (no separate commit)."""
+    if not user_id:
+        return
+    if family_id is None:
+        family_id = get_active_family_id(cursor, user_id)
+    cursor.execute("""
+        SELECT COALESCE(NULLIF(name, ''), NULLIF(email, ''), CONCAT('User ', id)) AS actor_name
+        FROM users WHERE id = %s LIMIT 1
+    """, (user_id,))
+    actor = cursor.fetchone() or {}
+    actor_name = actor.get('actor_name') if isinstance(actor, dict) else actor[0]
+    safe_metadata = json.dumps(metadata or {}, ensure_ascii=False, default=str)
+    cursor.execute("""
+        INSERT INTO audit_logs
+            (family_id, user_id, actor_name, action, module, entity_type,
+             entity_id, entity_name, description, metadata, created_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+    """, (family_id, user_id, actor_name, action, module, entity_type,
+          entity_id, entity_name, description, safe_metadata))
+
+
+@app.route('/audit-logs', methods=['GET'])
+def get_audit_logs():
+    user_id = session.get('user_id')
+    if not user_id:
+        return jsonify({'message': 'Unauthorized'}), 401
+    conn = get_connection()
+    cursor = conn.cursor(dictionary=True)
+    try:
+        family_id = get_active_family_id(cursor, user_id)
+        page = max(1, min(int(request.args.get('page', 1)), 100000))
+        limit = max(10, min(int(request.args.get('limit', 25)), 100))
+        offset = (page - 1) * limit
+        module = (request.args.get('module') or '').strip()
+        action = (request.args.get('action') or '').strip()
+        search = (request.args.get('search') or '').strip()
+        date_from = (request.args.get('date_from') or '').strip()
+        date_to = (request.args.get('date_to') or '').strip()
+        where = ['family_id = %s'] if family_id is not None else ['user_id = %s AND family_id IS NULL']
+        params = [family_id] if family_id is not None else [user_id]
+        if module:
+            where.append('module = %s'); params.append(module)
+        if action:
+            where.append('action = %s'); params.append(action)
+        if search:
+            where.append('(actor_name LIKE %s OR entity_name LIKE %s OR description LIKE %s)')
+            term = '%' + search + '%'; params.extend([term, term, term])
+        if date_from:
+            where.append('created_at >= %s'); params.append(date_from + ' 00:00:00')
+        if date_to:
+            where.append('created_at < DATE_ADD(%s, INTERVAL 1 DAY)'); params.append(date_to)
+        clause = ' AND '.join(where)
+        cursor.execute(f'SELECT COUNT(*) AS total FROM audit_logs WHERE {clause}', tuple(params))
+        total = int((cursor.fetchone() or {}).get('total') or 0)
+        cursor.execute(f"""
+            SELECT id, user_id, actor_name, action, module, entity_type,
+                   entity_id, entity_name, description, metadata, created_at
+            FROM audit_logs WHERE {clause}
+            ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s
+        """, tuple(params + [limit, offset]))
+        rows = cursor.fetchall() or []
+        for row in rows:
+            if isinstance(row.get('created_at'), datetime):
+                row['created_at'] = row['created_at'].isoformat()
+            try:
+                row['metadata'] = json.loads(row.get('metadata') or '{}')
+            except (TypeError, ValueError):
+                row['metadata'] = {}
+        cursor.execute(f"SELECT DISTINCT module FROM audit_logs WHERE {('family_id = %s' if family_id is not None else 'user_id = %s AND family_id IS NULL')} ORDER BY module", (family_id if family_id is not None else user_id,))
+        modules = [r['module'] for r in (cursor.fetchall() or [])]
+        return jsonify({'logs': rows, 'total': total, 'page': page,
+                        'limit': limit, 'total_pages': (total + limit - 1) // limit,
+                        'modules': modules}), 200
+    except Exception as error:
+        print('Get audit logs error:', error)
+        return jsonify({'message': 'Failed to load audit history'}), 500
+    finally:
+        cursor.close(); conn.close()
+
 
 @app.route('/', methods=['GET'])
 def home():
@@ -246,13 +371,23 @@ def home():
     cursor = connection.cursor(dictionary=True)
 
     try:
-        cursor.execute("""
-            SELECT *
-            FROM products
-            WHERE user_id = %s
-              AND COALESCE(is_archived, 0) = 0
-            ORDER BY id DESC
-        """, (user_id,))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""
+                SELECT *
+                FROM products
+                WHERE family_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                ORDER BY id DESC
+            """, (family_id,))
+        else:
+            cursor.execute("""
+                SELECT *
+                FROM products
+                WHERE user_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                ORDER BY id DESC
+            """, (user_id,))
 
         products = cursor.fetchall()
 
@@ -288,15 +423,26 @@ def get_barcode_product(barcode):
     cursor = connection.cursor(dictionary=True)
 
     try:
-        query = """
-            SELECT *
-            FROM products
-            WHERE barcode = %s
-              AND user_id = %s
-            LIMIT 1
-        """
-
-        cursor.execute(query, (barcode, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            query = """
+                SELECT *
+                FROM products
+                WHERE barcode = %s
+                  AND family_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                LIMIT 1
+            """
+            cursor.execute(query, (barcode, family_id))
+        else:
+            query = """
+                SELECT *
+                FROM products
+                WHERE barcode = %s
+                  AND user_id = %s
+                LIMIT 1
+            """
+            cursor.execute(query, (barcode, user_id))
         product = cursor.fetchone()
 
         if product:
@@ -375,18 +521,20 @@ def add_product():
     cursor = connection.cursor()
     try:
         connection.start_transaction()
+        family_id = get_active_family_id(cursor, user_id)
 
-        # Create product and save opening stock.
+        # Keep user_id as the creator and attach the product to the active family.
+        # Solo users continue to save family_id as NULL.
         cursor.execute("""
             INSERT INTO products
             (product_name, category, quantity, unit, price, purchase_date,
-             expiry_date, barcode, user_id, purchase_quantity, purchase_unit,
+             expiry_date, barcode, user_id, family_id, purchase_quantity, purchase_unit,
              total_purchase_amount, price_per_unit,
              initial_stock_quantity, initial_stock_date)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (
             product_name, category, quantity, unit, price_per_unit,
-            purchase_date, expiry_date, barcode, user_id, quantity, unit,
+            purchase_date, expiry_date, barcode, user_id, family_id, quantity, unit,
             total_purchase_amount, price_per_unit, quantity, purchase_date
         ))
         product_id = cursor.lastrowid
@@ -395,11 +543,11 @@ def add_product():
         cursor.execute("""
             INSERT INTO purchases
             (product_id, quantity, unit_price, total_price, purchase_date,
-             expiry_date, user_id, stock_before_purchase, stock_after_purchase, purchase_type)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             expiry_date, user_id, stock_before_purchase, stock_after_purchase, purchase_type, family_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (
             product_id, quantity, price_per_unit, total_purchase_amount,
-            purchase_date, expiry_date, user_id, 0, quantity, 'regular'
+            purchase_date, expiry_date, user_id, 0, quantity, 'regular', family_id
         ))
 
         # Link existing unmatched recipe ingredients to this user's
@@ -418,6 +566,8 @@ def add_product():
         _sync_low_stock_state_after_stock_change(
             cursor, user_id, product_id, quantity, initialize=True
         )
+
+        record_audit_event(cursor, user_id, 'CREATE', 'Inventory', 'Product', product_id, product_name, f'Added {product_name} to household inventory.', family_id, {'quantity': quantity, 'unit': unit, 'total_purchase_amount': total_purchase_amount})
 
         connection.commit()
         return {
@@ -544,25 +694,27 @@ def update_product(product_id):
         # CHECK PRODUCT BELONGS TO LOGGED-IN USER
         # -------------------------------------------------
 
-        cursor.execute("""
-            SELECT
-                id,
-                product_name,
-                category,
-                quantity,
-                unit,
-                price,
-                purchase_date,
-                expiry_date,
-                barcode
-            FROM products
-            WHERE id = %s
-              AND user_id = %s
-            FOR UPDATE
-        """, (
-            product_id,
-            user_id
-        ))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""
+                SELECT
+                    id, product_name, category, quantity, unit, price,
+                    purchase_date, expiry_date, barcode
+                FROM products
+                WHERE id = %s
+                  AND family_id = %s
+                FOR UPDATE
+            """, (product_id, family_id))
+        else:
+            cursor.execute("""
+                SELECT
+                    id, product_name, category, quantity, unit, price,
+                    purchase_date, expiry_date, barcode
+                FROM products
+                WHERE id = %s
+                  AND user_id = %s
+                FOR UPDATE
+            """, (product_id, user_id))
 
         existing_product = cursor.fetchone()
 
@@ -578,31 +730,28 @@ def update_product(product_id):
         # UPDATE PRODUCT
         # -------------------------------------------------
 
-        cursor.execute("""
-            UPDATE products
-            SET
-                product_name = %s,
-                category = %s,
-                quantity = %s,
-                unit = %s,
-                price = %s,
-                purchase_date = %s,
-                expiry_date = %s,
-                barcode = %s
-            WHERE id = %s
-              AND user_id = %s
-        """, (
-            product_name,
-            category,
-            quantity,
-            unit,
-            price,
-            purchase_date,
-            expiry_date,
-            barcode,
-            product_id,
-            user_id
-        ))
+        if family_id is not None:
+            cursor.execute("""
+                UPDATE products
+                SET product_name = %s, category = %s, quantity = %s,
+                    unit = %s, price = %s, purchase_date = %s,
+                    expiry_date = %s, barcode = %s
+                WHERE id = %s AND family_id = %s
+            """, (
+                product_name, category, quantity, unit, price,
+                purchase_date, expiry_date, barcode, product_id, family_id
+            ))
+        else:
+            cursor.execute("""
+                UPDATE products
+                SET product_name = %s, category = %s, quantity = %s,
+                    unit = %s, price = %s, purchase_date = %s,
+                    expiry_date = %s, barcode = %s
+                WHERE id = %s AND user_id = %s
+            """, (
+                product_name, category, quantity, unit, price,
+                purchase_date, expiry_date, barcode, product_id, user_id
+            ))
 
         if cursor.rowcount == 0:
             connection.commit()
@@ -613,6 +762,26 @@ def update_product(product_id):
 
         _sync_low_stock_state_after_stock_change(
             cursor, user_id, product_id, quantity
+        )
+
+        # Record the successful product update in the same transaction.
+        record_audit_event(
+            cursor,
+            user_id,
+            'UPDATE',
+            'Inventory',
+            'Product',
+            product_id,
+            product_name,
+            f'Updated inventory details for {product_name}.',
+            family_id,
+            {
+                'previous_quantity': existing_product.get('quantity'),
+                'quantity': quantity,
+                'previous_unit': existing_product.get('unit'),
+                'unit': unit,
+                'category': category
+            }
         )
 
         # -------------------------------------------------
@@ -805,6 +974,8 @@ def delete_product(product_id):
         # 9. Commit everything together
         # -------------------------------------------------
 
+        record_audit_event(cursor, user_id, 'DELETE', 'Inventory', 'Product', product_id, product.get('product_name'), f'Deleted {product.get("product_name") or "a product"} and its linked records.', get_active_family_id(cursor, user_id), {'deleted': {'consumption': deleted_consumption, 'purchases': deleted_purchases, 'predictions': deleted_predictions, 'shopping_items': deleted_shopping_items}})
+
         connection.commit()
 
         return {
@@ -861,28 +1032,41 @@ def get_purchases():
     cursor = connection.cursor(dictionary=True)
 
     try:
-        query = """
-            SELECT
-                purchases.id,
-                purchases.product_id,
-                products.product_name,
-                purchases.quantity,
-                products.unit,
-                purchases.unit_price,
-                purchases.total_price,
-                purchases.purchase_date,
-                purchases.expiry_date,
-                COALESCE(purchases.purchase_type, 'regular') AS purchase_type
-            FROM purchases
-            JOIN products
-                ON purchases.product_id = products.id
-            WHERE purchases.user_id = %s
-              AND products.user_id = %s
-            ORDER BY purchases.purchase_date DESC,
-                     purchases.id DESC
-        """
-
-        cursor.execute(query, (user_id, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            query = """
+                SELECT
+                    purchases.id,
+                    purchases.product_id,
+                    products.product_name,
+                    purchases.quantity,
+                    products.unit,
+                    purchases.unit_price,
+                    purchases.total_price,
+                    purchases.purchase_date,
+                    purchases.expiry_date,
+                    COALESCE(purchases.purchase_type, 'regular') AS purchase_type
+                FROM purchases
+                JOIN products ON purchases.product_id = products.id
+                WHERE purchases.family_id = %s
+                  AND products.family_id = %s
+                ORDER BY purchases.purchase_date DESC, purchases.id DESC
+            """
+            cursor.execute(query, (family_id, family_id))
+        else:
+            query = """
+                SELECT
+                    purchases.id, purchases.product_id, products.product_name,
+                    purchases.quantity, products.unit, purchases.unit_price,
+                    purchases.total_price, purchases.purchase_date,
+                    purchases.expiry_date,
+                    COALESCE(purchases.purchase_type, 'regular') AS purchase_type
+                FROM purchases
+                JOIN products ON purchases.product_id = products.id
+                WHERE purchases.user_id = %s AND products.user_id = %s
+                ORDER BY purchases.purchase_date DESC, purchases.id DESC
+            """
+            cursor.execute(query, (user_id, user_id))
         purchases = cursor.fetchall()
 
         return purchases, 200
@@ -923,31 +1107,33 @@ def get_purchase_unit_prices():
 
     try:
 
-        cursor.execute("""
-            SELECT
-                p.id AS product_id,
-                p.product_name,
-                p.unit,
-
-                (
-                    SELECT pu.unit_price
-                    FROM purchases pu
-                    WHERE pu.product_id = p.id
-                      AND pu.user_id = %s
-                      AND pu.unit_price IS NOT NULL
-                      AND pu.unit_price > 0
-                    ORDER BY
-                        pu.purchase_date DESC,
-                        pu.id DESC
-                    LIMIT 1
-                ) AS unit_price
-
-            FROM products p
-
-            WHERE p.user_id = %s
-
-            ORDER BY p.product_name
-        """, (user_id, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""
+                SELECT p.id AS product_id, p.product_name, p.unit,
+                    (
+                        SELECT pu.unit_price FROM purchases pu
+                        WHERE pu.product_id = p.id AND pu.user_id = %s
+                          AND pu.unit_price IS NOT NULL AND pu.unit_price > 0
+                        ORDER BY pu.purchase_date DESC, pu.id DESC LIMIT 1
+                    ) AS unit_price
+                FROM products p
+                WHERE p.family_id = %s
+                ORDER BY p.product_name
+            """, (user_id, family_id))
+        else:
+            cursor.execute("""
+                SELECT p.id AS product_id, p.product_name, p.unit,
+                    (
+                        SELECT pu.unit_price FROM purchases pu
+                        WHERE pu.product_id = p.id AND pu.user_id = %s
+                          AND pu.unit_price IS NOT NULL AND pu.unit_price > 0
+                        ORDER BY pu.purchase_date DESC, pu.id DESC LIMIT 1
+                    ) AS unit_price
+                FROM products p
+                WHERE p.user_id = %s
+                ORDER BY p.product_name
+            """, (user_id, user_id))
 
         prices = cursor.fetchall()
 
@@ -1084,15 +1270,27 @@ def add_purchase():
 
     try:
         connection.start_transaction()
-        cursor.execute("""
-            SELECT id, product_name, quantity, unit, price, expiry_date
-            FROM products
-            WHERE LOWER(product_name) = LOWER(%s)
-              AND user_id = %s
-              AND COALESCE(is_archived, 0) = 0
-            LIMIT 1
-            FOR UPDATE
-        """, (product_name, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""
+                SELECT id, product_name, quantity, unit, price, expiry_date
+                FROM products
+                WHERE LOWER(product_name) = LOWER(%s)
+                  AND family_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                LIMIT 1
+                FOR UPDATE
+            """, (product_name, family_id))
+        else:
+            cursor.execute("""
+                SELECT id, product_name, quantity, unit, price, expiry_date
+                FROM products
+                WHERE LOWER(product_name) = LOWER(%s)
+                  AND user_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                LIMIT 1
+                FOR UPDATE
+            """, (product_name, user_id))
         product = cursor.fetchone()
 
         if not product:
@@ -1126,29 +1324,34 @@ def add_purchase():
             cursor.execute("""
                 INSERT INTO inventory_wastage
                 (product_id, user_id, product_name, quantity_wasted, unit,
-                 discard_date, reason, stock_before, stock_after)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 discard_date, reason, stock_before, stock_after, family_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """, (
                 product_id, user_id, product['product_name'], stock_before,
                 product['unit'], date.today(),
                 f"Expired stock discarded before new purchase (expiry date: {current_expiry})",
-                stock_before, 0
+                stock_before, 0, family_id
             ))
-            cursor.execute("""
-                UPDATE products
-                SET quantity = 0, expiry_date = NULL
-                WHERE id = %s AND user_id = %s
-            """, (product_id, user_id))
+            if family_id is not None:
+                cursor.execute("""
+                    UPDATE products SET quantity = 0, expiry_date = NULL
+                    WHERE id = %s AND family_id = %s
+                """, (product_id, family_id))
+            else:
+                cursor.execute("""
+                    UPDATE products SET quantity = 0, expiry_date = NULL
+                    WHERE id = %s AND user_id = %s
+                """, (product_id, user_id))
             current_stock = 0
 
         cursor.execute("""
             INSERT INTO purchases
             (product_id, quantity, unit_price, total_price, purchase_date,
-             expiry_date, user_id, purchase_type)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+             expiry_date, user_id, purchase_type, family_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (
             product_id, quantity, unit_price, amount_paid, parsed_purchase_date,
-            expiry_date, user_id, purchase_type
+            expiry_date, user_id, purchase_type, family_id
         ))
         purchase_id = cursor.lastrowid
 
@@ -1160,27 +1363,43 @@ def add_purchase():
 
         # A blank expiry date is allowed. If old stock remains, preserve its date;
         # if old stock was fully discarded/zero, blank expiry clears the old date.
-        cursor.execute("""
-            UPDATE products
-            SET expiry_date = CASE
-                    WHEN %s = 1 THEN %s
-                    WHEN quantity <= 0 THEN %s
-                    ELSE COALESCE(%s, expiry_date)
-                END,
-                quantity = quantity + %s,
-                price = %s,
-                purchase_date = %s
-            WHERE id = %s AND user_id = %s
-        """, (
-            1 if is_expired_stock and confirm_discard_expired else 0,
-            expiry_date, expiry_date, expiry_date,
-            quantity, unit_price, parsed_purchase_date, product_id, user_id
-        ))
+        if family_id is not None:
+            cursor.execute("""
+                UPDATE products
+                SET expiry_date = CASE
+                        WHEN %s = 1 THEN %s
+                        WHEN quantity <= 0 THEN %s
+                        ELSE COALESCE(%s, expiry_date)
+                    END,
+                    quantity = quantity + %s, price = %s, purchase_date = %s
+                WHERE id = %s AND family_id = %s
+            """, (
+                1 if is_expired_stock and confirm_discard_expired else 0,
+                expiry_date, expiry_date, expiry_date, quantity, unit_price,
+                parsed_purchase_date, product_id, family_id
+            ))
+        else:
+            cursor.execute("""
+                UPDATE products
+                SET expiry_date = CASE
+                        WHEN %s = 1 THEN %s
+                        WHEN quantity <= 0 THEN %s
+                        ELSE COALESCE(%s, expiry_date)
+                    END,
+                    quantity = quantity + %s, price = %s, purchase_date = %s
+                WHERE id = %s AND user_id = %s
+            """, (
+                1 if is_expired_stock and confirm_discard_expired else 0,
+                expiry_date, expiry_date, expiry_date, quantity, unit_price,
+                parsed_purchase_date, product_id, user_id
+            ))
 
         stock_after_purchase = current_stock + quantity
         _sync_low_stock_state_after_stock_change(
             cursor, user_id, product_id, stock_after_purchase
         )
+
+        record_audit_event(cursor, user_id, 'CREATE', 'Purchases', 'Purchase', purchase_id, product_name, f'Recorded a {purchase_type} purchase of {quantity:g} for {product_name}.', family_id, {'quantity': quantity, 'amount_paid': amount_paid, 'unit_price': unit_price})
 
         connection.commit()
         return {
@@ -1220,24 +1439,27 @@ def get_consumption():
     cursor = connection.cursor(dictionary=True)
 
     try:
-        query = """
-            SELECT
-                consumption.id,
-                consumption.product_id,
-                products.product_name,
-                consumption.quantity_used AS quantity,
-                products.unit AS unit,
-                consumption.consumption_date AS usage_date
-            FROM consumption
-            JOIN products
-                ON consumption.product_id = products.id
-            WHERE consumption.user_id = %s
-              AND products.user_id = %s
-            ORDER BY consumption.consumption_date DESC,
-                     consumption.id DESC
-        """
-
-        cursor.execute(query, (user_id, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""
+                SELECT c.id, c.product_id, p.product_name,
+                       c.quantity_used AS quantity, p.unit AS unit,
+                       c.consumption_date AS usage_date
+                FROM consumption c
+                JOIN products p ON c.product_id = p.id
+                WHERE c.family_id = %s AND p.family_id = %s
+                ORDER BY c.consumption_date DESC, c.id DESC
+            """, (family_id, family_id))
+        else:
+            cursor.execute("""
+                SELECT c.id, c.product_id, p.product_name,
+                       c.quantity_used AS quantity, p.unit AS unit,
+                       c.consumption_date AS usage_date
+                FROM consumption c
+                JOIN products p ON c.product_id = p.id
+                WHERE c.user_id = %s AND p.user_id = %s
+                ORDER BY c.consumption_date DESC, c.id DESC
+            """, (user_id, user_id))
         consumptions = cursor.fetchall()
 
         return consumptions, 200
@@ -1290,15 +1512,30 @@ def add_consumption():
     cursor = connection.cursor(dictionary=True)
     try:
         connection.start_transaction()
-        cursor.execute("""
-            SELECT id, quantity, unit, expiry_date
-            FROM products
-            WHERE LOWER(product_name) = LOWER(%s)
-              AND user_id = %s
-              AND COALESCE(is_archived, 0) = 0
-            LIMIT 1
-            FOR UPDATE
-        """, (product_name, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+
+        # Family members consume from the same shared inventory product.
+        if family_id is not None:
+            cursor.execute("""
+                SELECT id, product_name, quantity, unit, expiry_date
+                FROM products
+                WHERE LOWER(product_name) = LOWER(%s)
+                  AND family_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                LIMIT 1
+                FOR UPDATE
+            """, (product_name, family_id))
+        else:
+            cursor.execute("""
+                SELECT id, product_name, quantity, unit, expiry_date
+                FROM products
+                WHERE LOWER(product_name) = LOWER(%s)
+                  AND user_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                LIMIT 1
+                FOR UPDATE
+            """, (product_name, user_id))
+
         product = cursor.fetchone()
         if not product:
             connection.rollback()
@@ -1307,6 +1544,8 @@ def add_consumption():
         product_id = product['id']
         available_quantity = float(product['quantity'] or 0)
         expiry_value = product.get('expiry_date')
+        if isinstance(expiry_value, datetime):
+            expiry_value = expiry_value.date()
         is_expired = bool(expiry_value and expiry_value < date.today())
 
         if str(product['unit']).lower() != unit.lower():
@@ -1330,19 +1569,28 @@ def add_consumption():
             INSERT INTO consumption
             (product_id, quantity_used, consumption_date, user_id,
              stock_before_consumption, stock_after_consumption, recorded_at,
-             is_expired_exception, exception_reason)
-            VALUES (%s, %s, %s, %s, %s, %s, NOW(), %s, %s)
+             is_expired_exception, exception_reason, family_id)
+            VALUES (%s, %s, %s, %s, %s, %s, NOW(), %s, %s, %s)
         """, (product_id, quantity, usage_date, user_id,
               available_quantity, remaining_quantity,
-              1 if is_expired else 0, exception_reason if is_expired else None))
+              1 if is_expired else 0, exception_reason if is_expired else None, family_id))
         consumption_id = cursor.lastrowid
-        cursor.execute("""
-            UPDATE products SET quantity = %s
-            WHERE id = %s AND user_id = %s
-        """, (remaining_quantity, product_id, user_id))
+
+        if family_id is not None:
+            cursor.execute("""
+                UPDATE products SET quantity = %s
+                WHERE id = %s AND family_id = %s
+            """, (remaining_quantity, product_id, family_id))
+        else:
+            cursor.execute("""
+                UPDATE products SET quantity = %s
+                WHERE id = %s AND user_id = %s
+            """, (remaining_quantity, product_id, user_id))
+
         _sync_low_stock_state_after_stock_change(
             cursor, user_id, product_id, remaining_quantity
         )
+        record_audit_event(cursor, user_id, 'CREATE', 'Consumption', 'Consumption', consumption_id, product.get('product_name'), f'Recorded consumption of {quantity:g} {unit} of {product.get("product_name")}.', family_id, {'quantity': quantity, 'unit': unit})
         connection.commit()
         return {
             "message": "Expired-item exception recorded" if is_expired else "Consumption recorded successfully",
@@ -1382,13 +1630,11 @@ def update_expiry_date(product_id):
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
     try:
-        cursor.execute("""
-            SELECT id, purchase_date
-            FROM products
-            WHERE id = %s AND user_id = %s
-              AND COALESCE(is_archived, 0) = 0
-            LIMIT 1
-        """, (product_id, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("SELECT id, purchase_date FROM products WHERE id=%s AND family_id=%s AND COALESCE(is_archived,0)=0 LIMIT 1", (product_id, family_id))
+        else:
+            cursor.execute("SELECT id, purchase_date FROM products WHERE id=%s AND user_id=%s AND COALESCE(is_archived,0)=0 LIMIT 1", (product_id, user_id))
         product = cursor.fetchone()
         if not product:
             return {"message": "Product not found"}, 404
@@ -1399,10 +1645,11 @@ def update_expiry_date(product_id):
         if isinstance(purchase_date, date) and parsed_expiry < purchase_date:
             return {"message": "Expiry date cannot be earlier than purchase date"}, 400
 
-        cursor.execute("""
-            UPDATE products SET expiry_date = %s
-            WHERE id = %s AND user_id = %s
-        """, (parsed_expiry, product_id, user_id))
+        if family_id is not None:
+            cursor.execute("UPDATE products SET expiry_date=%s WHERE id=%s AND family_id=%s", (parsed_expiry, product_id, family_id))
+        else:
+            cursor.execute("UPDATE products SET expiry_date=%s WHERE id=%s AND user_id=%s", (parsed_expiry, product_id, user_id))
+        record_audit_event(cursor, user_id, 'UPDATE', 'Expiry', 'Product', product_id, product.get('product_name') if isinstance(product, dict) else None, 'Updated product expiry date.', family_id, {'expiry_date': str(parsed_expiry)})
         connection.commit()
         return {"message": "Expiry date updated successfully",
                 "product_id": product_id, "expiry_date": parsed_expiry.isoformat()}, 200
@@ -1438,13 +1685,23 @@ def discard_expired_stock():
     cursor = connection.cursor(dictionary=True)
     try:
         connection.start_transaction()
-        cursor.execute("""
-            SELECT id, product_name, quantity, unit
-            FROM products
-            WHERE id = %s AND user_id = %s
-              AND COALESCE(is_archived, 0) = 0
-            FOR UPDATE
-        """, (product_id, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""
+                SELECT id, product_name, quantity, unit
+                FROM products
+                WHERE id = %s AND family_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                FOR UPDATE
+            """, (product_id, family_id))
+        else:
+            cursor.execute("""
+                SELECT id, product_name, quantity, unit
+                FROM products
+                WHERE id = %s AND user_id = %s
+                  AND COALESCE(is_archived, 0) = 0
+                FOR UPDATE
+            """, (product_id, user_id))
         product = cursor.fetchone()
         if not product:
             connection.rollback()
@@ -1459,19 +1716,22 @@ def discard_expired_stock():
         cursor.execute("""
             INSERT INTO inventory_wastage
             (product_id, user_id, product_name, quantity_wasted, unit,
-             discard_date, reason, stock_before, stock_after)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+             discard_date, reason, stock_before, stock_after, family_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (product_id, user_id, product['product_name'], quantity,
-              product['unit'], date.today(), reason, stock_before, stock_after))
+              product['unit'], date.today(), reason, stock_before, stock_after, family_id))
         wastage_id = cursor.lastrowid
 
-        cursor.execute("""
-            UPDATE products SET quantity = %s
-            WHERE id = %s AND user_id = %s
-        """, (stock_after, product_id, user_id))
+        if family_id is not None:
+            cursor.execute("""UPDATE products SET quantity = %s
+                WHERE id = %s AND family_id = %s""", (stock_after, product_id, family_id))
+        else:
+            cursor.execute("""UPDATE products SET quantity = %s
+                WHERE id = %s AND user_id = %s""", (stock_after, product_id, user_id))
         _sync_low_stock_state_after_stock_change(
             cursor, user_id, product_id, stock_after
         )
+        record_audit_event(cursor, user_id, 'CREATE', 'Expiry', 'Wastage', wastage_id, product.get('product_name'), f'Discarded {quantity:g} {product.get("unit")} of {product.get("product_name")}.', family_id, {'quantity': quantity, 'reason': reason})
         connection.commit()
         return {"message": "Discarded stock recorded successfully",
                 "wastage_id": wastage_id, "remaining_quantity": stock_after}, 201
@@ -1494,12 +1754,11 @@ def archive_expiry_product(product_id):
     cursor = connection.cursor(dictionary=True)
     try:
         connection.start_transaction()
-        cursor.execute("""
-            SELECT id, quantity FROM products
-            WHERE id = %s AND user_id = %s
-              AND COALESCE(is_archived, 0) = 0
-            FOR UPDATE
-        """, (product_id, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("SELECT id, quantity FROM products WHERE id=%s AND family_id=%s AND COALESCE(is_archived,0)=0 FOR UPDATE", (product_id, family_id))
+        else:
+            cursor.execute("SELECT id, quantity FROM products WHERE id=%s AND user_id=%s AND COALESCE(is_archived,0)=0 FOR UPDATE", (product_id, user_id))
         product = cursor.fetchone()
         if not product:
             connection.rollback()
@@ -1508,10 +1767,11 @@ def archive_expiry_product(product_id):
             connection.rollback()
             return {"message": "Record or consume the remaining stock before archiving"}, 400
 
-        cursor.execute("""
-            UPDATE products SET is_archived = 1, archived_at = NOW()
-            WHERE id = %s AND user_id = %s
-        """, (product_id, user_id))
+        if family_id is not None:
+            cursor.execute("UPDATE products SET is_archived=1, archived_at=NOW() WHERE id=%s AND family_id=%s", (product_id, family_id))
+        else:
+            cursor.execute("UPDATE products SET is_archived=1, archived_at=NOW() WHERE id=%s AND user_id=%s", (product_id, user_id))
+        record_audit_event(cursor, user_id, 'ARCHIVE', 'Expiry', 'Product', product_id, 'Inventory product', 'Archived an empty inventory product.', family_id)
         connection.commit()
         return {"message": "Product archived successfully"}, 200
     except Exception as error:
@@ -1532,13 +1792,11 @@ def get_archived_expiry_products():
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
     try:
-        cursor.execute("""
-            SELECT *
-            FROM products
-            WHERE user_id = %s
-              AND COALESCE(is_archived, 0) = 1
-            ORDER BY archived_at DESC, id DESC
-        """, (user_id,))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("SELECT * FROM products WHERE family_id=%s AND COALESCE(is_archived,0)=1 ORDER BY archived_at DESC,id DESC", (family_id,))
+        else:
+            cursor.execute("SELECT * FROM products WHERE user_id=%s AND COALESCE(is_archived,0)=1 ORDER BY archived_at DESC,id DESC", (user_id,))
         products = cursor.fetchall() or []
         return products, 200
     except Exception as error:
@@ -1559,25 +1817,22 @@ def restore_expiry_product(product_id):
     cursor = connection.cursor(dictionary=True)
     try:
         connection.start_transaction()
-        cursor.execute("""
-            SELECT id
-            FROM products
-            WHERE id = %s
-              AND user_id = %s
-              AND COALESCE(is_archived, 0) = 1
-            FOR UPDATE
-        """, (product_id, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("SELECT id FROM products WHERE id=%s AND family_id=%s AND COALESCE(is_archived,0)=1 FOR UPDATE", (product_id, family_id))
+        else:
+            cursor.execute("SELECT id FROM products WHERE id=%s AND user_id=%s AND COALESCE(is_archived,0)=1 FOR UPDATE", (product_id, user_id))
         product = cursor.fetchone()
         if not product:
             connection.rollback()
             return {"message": "Archived product not found"}, 404
 
         # Restore the existing row; do not create a new product or alter its history.
-        cursor.execute("""
-            UPDATE products
-            SET is_archived = 0, archived_at = NULL
-            WHERE id = %s AND user_id = %s
-        """, (product_id, user_id))
+        if family_id is not None:
+            cursor.execute("UPDATE products SET is_archived=0, archived_at=NULL WHERE id=%s AND family_id=%s", (product_id, family_id))
+        else:
+            cursor.execute("UPDATE products SET is_archived=0, archived_at=NULL WHERE id=%s AND user_id=%s", (product_id, user_id))
+        record_audit_event(cursor, user_id, 'RESTORE', 'Expiry', 'Product', product_id, 'Inventory product', 'Restored an archived inventory product.', family_id)
         connection.commit()
         return {"message": "Product restored successfully"}, 200
     except Exception as error:
@@ -1598,13 +1853,15 @@ def get_expiry_wastage():
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
     try:
-        cursor.execute("""
-            SELECT id, product_id, product_name, quantity_wasted, unit,
-                   discard_date, reason, stock_before, stock_after, created_at
-            FROM inventory_wastage
-            WHERE user_id = %s
-            ORDER BY discard_date DESC, id DESC
-        """, (user_id,))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""SELECT id, product_id, product_name, quantity_wasted, unit,
+                discard_date, reason, stock_before, stock_after, created_at
+                FROM inventory_wastage WHERE family_id=%s ORDER BY discard_date DESC,id DESC""", (family_id,))
+        else:
+            cursor.execute("""SELECT id, product_id, product_name, quantity_wasted, unit,
+                discard_date, reason, stock_before, stock_after, created_at
+                FROM inventory_wastage WHERE user_id=%s ORDER BY discard_date DESC,id DESC""", (user_id,))
         rows = cursor.fetchall() or []
         for row in rows:
             for key in ('discard_date', 'created_at'):
@@ -1648,6 +1905,9 @@ def _build_product_prediction(cursor, product, user_id, today=None):
 
     today = today or date.today()
     product_id = product["product_id"]
+    family_id = product.get("family_id")
+    scope_column = "family_id" if family_id is not None else "user_id"
+    scope_value = family_id if family_id is not None else user_id
     actual_stock = max(0.0, float(product.get("current_stock") or 0))
 
     result = {
@@ -1675,12 +1935,12 @@ def _build_product_prediction(cursor, product, user_id, today=None):
         SELECT purchase_date, SUM(quantity) AS regular_quantity
         FROM purchases
         WHERE product_id = %s
-          AND user_id = %s
+          AND {scope_column} = %s
           AND COALESCE(LOWER(purchase_type), 'regular') = 'regular'
           AND purchase_date <= %s
         GROUP BY purchase_date
         ORDER BY purchase_date ASC
-    """, (product_id, user_id, today))
+    """.format(scope_column=scope_column), (product_id, scope_value, today))
 
     purchase_rows = cursor.fetchall() or []
     regular_purchases = []
@@ -1827,7 +2087,7 @@ def _build_product_prediction(cursor, product, user_id, today=None):
         SELECT purchase_date AS event_date, quantity AS amount, 'purchase' AS event_type
         FROM purchases
         WHERE product_id = %s
-          AND user_id = %s
+          AND {scope_column} = %s
           AND purchase_date <= %s
 
         UNION ALL
@@ -1835,11 +2095,11 @@ def _build_product_prediction(cursor, product, user_id, today=None):
         SELECT consumption_date AS event_date, quantity_used AS amount, 'consumption' AS event_type
         FROM consumption
         WHERE product_id = %s
-          AND user_id = %s
+          AND {scope_column} = %s
           AND consumption_date <= %s
 
         ORDER BY event_date ASC
-    """, (product_id, user_id, today, product_id, user_id, today))
+    """.format(scope_column=scope_column), (product_id, scope_value, today, product_id, scope_value, today))
     stock_events = cursor.fetchall() or []
 
     purchases_by_day = {}
@@ -1949,13 +2209,15 @@ def get_ai_predictions():
         if not user_id:
             return jsonify({"message": "Unauthorized"}), 401
 
-        cursor.execute("""
-            SELECT id AS product_id, product_name,
-                   quantity AS current_stock, unit
-            FROM products
-            WHERE user_id = %s
-            ORDER BY product_name
-        """, (user_id,))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""SELECT id AS product_id, product_name,
+                quantity AS current_stock, unit, family_id
+                FROM products WHERE family_id = %s ORDER BY product_name""", (family_id,))
+        else:
+            cursor.execute("""SELECT id AS product_id, product_name,
+                quantity AS current_stock, unit, family_id
+                FROM products WHERE user_id = %s ORDER BY product_name""", (user_id,))
         products = cursor.fetchall()
         predictions = []
         snapshots_saved = 0
@@ -1972,10 +2234,11 @@ def get_ai_predictions():
                 cursor.execute("""
                     SELECT predicted_date
                     FROM ai_predictions
-                    WHERE product_id = %s AND user_id = %s
-                    ORDER BY created_at DESC, id DESC
-                    LIMIT 1
-                """, (prediction["product_id"], user_id))
+                    WHERE product_id = %s
+                      AND ((%s IS NOT NULL AND family_id = %s)
+                           OR (%s IS NULL AND user_id = %s))
+                    ORDER BY created_at DESC, id DESC LIMIT 1
+                """, (prediction["product_id"], family_id, family_id, family_id, user_id))
                 latest_snapshot = cursor.fetchone()
                 latest_date = latest_snapshot.get("predicted_date") if latest_snapshot else None
                 if hasattr(latest_date, "isoformat"):
@@ -1984,15 +2247,12 @@ def get_ai_predictions():
                     cursor.execute("""
                         INSERT INTO ai_predictions
                             (product_id, predicted_quantity, predicted_date,
-                             prediction_type, predicted_days_remaining, user_id)
-                        VALUES (%s, %s, %s, %s, %s, %s)
+                             prediction_type, predicted_days_remaining, user_id, family_id)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
                     """, (
-                        prediction["product_id"],
-                        prediction["current_stock"],
-                        prediction["predicted_date"],
-                        "consumption_based",
-                        prediction["days_remaining"],
-                        user_id,
+                        prediction["product_id"], prediction["current_stock"],
+                        prediction["predicted_date"], "consumption_based",
+                        prediction["days_remaining"], user_id, family_id
                     ))
                     snapshots_saved += 1
 
@@ -2062,13 +2322,15 @@ def save_ai_predictions():
         if not user_id:
             return jsonify({"message": "Unauthorized"}), 401
 
-        cursor.execute("""
-            SELECT id AS product_id, product_name,
-                   quantity AS current_stock, unit
-            FROM products
-            WHERE user_id = %s
-            ORDER BY product_name
-        """, (user_id,))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""SELECT id AS product_id, product_name,
+                quantity AS current_stock, unit, family_id
+                FROM products WHERE family_id = %s ORDER BY product_name""", (family_id,))
+        else:
+            cursor.execute("""SELECT id AS product_id, product_name,
+                quantity AS current_stock, unit, family_id
+                FROM products WHERE user_id = %s ORDER BY product_name""", (user_id,))
         products = cursor.fetchall()
         saved_count = 0
         skipped_count = 0
@@ -2084,10 +2346,11 @@ def save_ai_predictions():
             cursor.execute("""
                 SELECT predicted_date
                 FROM ai_predictions
-                WHERE product_id = %s AND user_id = %s
-                ORDER BY created_at DESC, id DESC
-                LIMIT 1
-            """, (prediction["product_id"], user_id))
+                WHERE product_id = %s
+                  AND ((%s IS NOT NULL AND family_id = %s)
+                       OR (%s IS NULL AND user_id = %s))
+                ORDER BY created_at DESC, id DESC LIMIT 1
+            """, (prediction["product_id"], family_id, family_id, family_id, user_id))
             latest_snapshot = cursor.fetchone()
             latest_date = latest_snapshot.get("predicted_date") if latest_snapshot else None
             if hasattr(latest_date, "isoformat"):
@@ -2100,15 +2363,12 @@ def save_ai_predictions():
             cursor.execute("""
                 INSERT INTO ai_predictions
                     (product_id, predicted_quantity, predicted_date,
-                     prediction_type, predicted_days_remaining, user_id)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                     prediction_type, predicted_days_remaining, user_id, family_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
             """, (
-                prediction["product_id"],
-                prediction["current_stock"],
-                prediction["predicted_date"],
-                "consumption_based",
-                prediction["days_remaining"],
-                user_id,
+                prediction["product_id"], prediction["current_stock"],
+                prediction["predicted_date"], "consumption_based",
+                prediction["days_remaining"], user_id, family_id
             ))
             saved_count += 1
 
@@ -2303,18 +2563,14 @@ def add_prediction_to_shopping_list():
     cursor = connection.cursor(dictionary=True)
 
     try:
-
-        # Get product only if it belongs to logged-in user
-        cursor.execute("""
-            SELECT
-                id,
-                product_name,
-                quantity
-            FROM products
-            WHERE id = %s
-              AND user_id = %s
-            FOR UPDATE
-        """, (product_id, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        # Product access is resolved from the authenticated active family.
+        if family_id is not None:
+            cursor.execute("""SELECT id, product_name, quantity FROM products
+                WHERE id = %s AND family_id = %s FOR UPDATE""", (product_id, family_id))
+        else:
+            cursor.execute("""SELECT id, product_name, quantity FROM products
+                WHERE id = %s AND user_id = %s FOR UPDATE""", (product_id, user_id))
 
         product = cursor.fetchone()
 
@@ -2357,11 +2613,12 @@ def add_prediction_to_shopping_list():
             SELECT id
             FROM shopping_list
             WHERE product_id = %s
-              AND user_id = %s
+              AND ((%s IS NOT NULL AND family_id = %s)
+                   OR (%s IS NULL AND user_id = %s))
               AND status = 'Pending'
             ORDER BY id ASC
             FOR UPDATE
-        """, (product_id, user_id))
+        """, (product_id, family_id, family_id, family_id, user_id))
 
         pending_items = cursor.fetchall()
 
@@ -2412,20 +2669,13 @@ def add_prediction_to_shopping_list():
             # Add new shopping list item with user_id
             cursor.execute("""
                 INSERT INTO shopping_list
-                    (
-                        product_id,
-                        required_quantity,
-                        status,
-                        user_id
-                    )
-                VALUES (%s, %s, 'Pending', %s)
-            """, (
-                product_id,
-                required_quantity,
-                user_id
-            ))
+                    (product_id, required_quantity, status, user_id, family_id)
+                VALUES (%s, %s, 'Pending', %s, %s)
+            """, (product_id, required_quantity, user_id, family_id))
 
             message = "Product added to shopping list"
+
+        record_audit_event(cursor, user_id, 'CREATE', 'Shopping List', 'Shopping Item', cursor.lastrowid, product.get('product_name') if isinstance(product, dict) else 'Predicted item', 'Added an AI-predicted item to the shopping list.', family_id, {'required_quantity': required_quantity})
 
         connection.commit()
 
@@ -2472,23 +2722,25 @@ def get_shopping_list():
     cursor = connection.cursor(dictionary=True)
 
     try:
-        cursor.execute("""
-            SELECT
-                shopping_list.id,
-                shopping_list.product_id,
-                products.product_name,
-                shopping_list.required_quantity,
-                products.unit,
-                shopping_list.status,
-                shopping_list.created_at
-            FROM shopping_list
-            JOIN products
-                ON shopping_list.product_id = products.id
-            WHERE shopping_list.user_id = %s
-              AND products.user_id = %s
-            ORDER BY shopping_list.created_at DESC,
-                     shopping_list.id DESC
-        """, (user_id, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""
+                SELECT sl.id, sl.product_id, p.product_name,
+                       sl.required_quantity, p.unit, sl.status, sl.created_at
+                FROM shopping_list sl
+                JOIN products p ON sl.product_id = p.id
+                WHERE sl.family_id = %s AND p.family_id = %s
+                ORDER BY sl.created_at DESC, sl.id DESC
+            """, (family_id, family_id))
+        else:
+            cursor.execute("""
+                SELECT sl.id, sl.product_id, p.product_name,
+                       sl.required_quantity, p.unit, sl.status, sl.created_at
+                FROM shopping_list sl
+                JOIN products p ON sl.product_id = p.id
+                WHERE sl.user_id = %s AND p.user_id = %s
+                ORDER BY sl.created_at DESC, sl.id DESC
+            """, (user_id, user_id))
 
         items = cursor.fetchall()
 
@@ -2535,17 +2787,19 @@ def update_shopping_list_status(item_id):
 
     try:
 
-        # Get shopping item only for the logged-in user
+        family_id = get_active_family_id(cursor, user_id)
+        # Fetch the product name before any update/delete. The audit log must
+        # store a snapshot because the shopping-list row may be removed.
         cursor.execute("""
-            SELECT
-                id,
-                product_id,
-                status
-            FROM shopping_list
-            WHERE id = %s
-              AND user_id = %s
+            SELECT sl.id, sl.product_id, sl.status, sl.required_quantity,
+                   p.product_name, p.unit
+            FROM shopping_list sl
+            LEFT JOIN products p ON p.id = sl.product_id
+            WHERE sl.id = %s
+              AND ((%s IS NOT NULL AND sl.family_id = %s)
+                   OR (%s IS NULL AND sl.user_id = %s))
             FOR UPDATE
-        """, (item_id, user_id))
+        """, (item_id, family_id, family_id, family_id, user_id))
 
         item = cursor.fetchone()
 
@@ -2566,16 +2820,13 @@ def update_shopping_list_status(item_id):
                     required_quantity
                 FROM shopping_list
                 WHERE product_id = %s
-                  AND user_id = %s
+                  AND ((%s IS NOT NULL AND family_id = %s)
+                       OR (%s IS NULL AND user_id = %s))
                   AND status = 'Pending'
                   AND id <> %s
                 ORDER BY id ASC
                 FOR UPDATE
-            """, (
-                item['product_id'],
-                user_id,
-                item_id
-            ))
+            """, (item['product_id'], family_id, family_id, family_id, user_id, item_id))
 
             other_pending = cursor.fetchone()
 
@@ -2584,11 +2835,9 @@ def update_shopping_list_status(item_id):
                 cursor.execute("""
                     DELETE FROM shopping_list
                     WHERE id = %s
-                      AND user_id = %s
-                """, (
-                    item_id,
-                    user_id
-                ))
+                """, (item_id,))
+
+                record_audit_event(cursor, user_id, 'DELETE', 'Shopping List', 'Shopping Item', item_id, item.get('product_name') or f"Product #{item['product_id']}", f"Removed {item.get('product_name') or 'a product'} from the shopping list because a pending duplicate already existed.", family_id, {'status': status, 'product_id': item['product_id']})
 
                 connection.commit()
 
@@ -2602,13 +2851,15 @@ def update_shopping_list_status(item_id):
             UPDATE shopping_list
             SET status = %s
             WHERE id = %s
-              AND user_id = %s
-        """, (
-            status,
-            item_id,
-            user_id
-        ))
+        """, (status, item_id))
 
+        product_name = item.get('product_name') or f"Product #{item['product_id']}"
+        record_audit_event(
+            cursor, user_id, 'UPDATE', 'Shopping List', 'Shopping Item',
+            item_id, product_name,
+            f"Changed {product_name} shopping-list status to {status}.", family_id,
+            {'status': status, 'product_id': item['product_id']}
+        )
         connection.commit()
 
         return {
@@ -2647,24 +2898,57 @@ def delete_shopping_list_item(item_id):
         }), 401
 
     connection = get_connection()
-    cursor = connection.cursor()
+    cursor = connection.cursor(dictionary=True)
 
     try:
+        family_id = get_active_family_id(cursor, user_id)
+        # Read the linked product name first. Deleting the shopping_list row
+        # does not preserve this information, so capture it for the audit entry.
         cursor.execute("""
-            DELETE FROM shopping_list
-            WHERE id = %s
-              AND user_id = %s
-        """, (
-            item_id,
-            user_id
-        ))
+            SELECT sl.id, sl.product_id, sl.required_quantity,
+                   sl.status, p.product_name, p.unit
+            FROM shopping_list sl
+            LEFT JOIN products p ON p.id = sl.product_id
+            WHERE sl.id = %s
+              AND ((%s IS NOT NULL AND sl.family_id = %s)
+                   OR (%s IS NULL AND sl.user_id = %s))
+            FOR UPDATE
+        """, (item_id, family_id, family_id, family_id, user_id))
+        item = cursor.fetchone()
 
-        if cursor.rowcount == 0:
+        if not item:
             connection.rollback()
-
             return {
                 "message": "Shopping list item not found"
             }, 404
+
+        product_name = item.get('product_name') or f"Product #{item['product_id']}"
+
+        cursor.execute("""
+            DELETE FROM shopping_list
+            WHERE id = %s
+              AND ((%s IS NOT NULL AND family_id = %s)
+                   OR (%s IS NULL AND user_id = %s))
+        """, (item_id, family_id, family_id, family_id, user_id))
+
+        if cursor.rowcount == 0:
+            connection.rollback()
+            return {
+                "message": "Shopping list item not found"
+            }, 404
+
+        record_audit_event(
+            cursor, user_id, 'DELETE', 'Shopping List', 'Shopping Item',
+            item_id, product_name,
+            f"Removed {product_name} from the shopping list.",
+            family_id,
+            {
+                'product_id': item['product_id'],
+                'required_quantity': item.get('required_quantity'),
+                'unit': item.get('unit'),
+                'previous_status': item.get('status')
+            }
+        )
 
         connection.commit()
 
@@ -2715,21 +2999,19 @@ def get_meals():
 
     try:
 
-        cursor.execute("""
-            SELECT
-                id,
-                meal_name,
-                description,
-                category,
-                preparation_time,
-                difficulty,
-                cooking_type,
-                meal_type,
-                servings
-            FROM meals
-            WHERE user_id = %s
-            ORDER BY id DESC
-        """, (user_id,))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""
+                SELECT id, meal_name, description, category, preparation_time,
+                       difficulty, cooking_type, meal_type, servings
+                FROM meals WHERE family_id = %s ORDER BY id DESC
+            """, (family_id,))
+        else:
+            cursor.execute("""
+                SELECT id, meal_name, description, category, preparation_time,
+                       difficulty, cooking_type, meal_type, servings
+                FROM meals WHERE user_id = %s ORDER BY id DESC
+            """, (user_id,))
 
         meals = cursor.fetchall()
 
@@ -2974,6 +3256,7 @@ def add_meal():
     try:
 
         conn.start_transaction()
+        family_id = get_active_family_id(cursor, user_id)
 
         # -----------------------------------
         # CHECK DUPLICATE MEAL
@@ -2983,15 +3266,11 @@ def add_meal():
         cursor.execute("""
             SELECT id
             FROM meals
-            WHERE user_id = %s
-              AND LOWER(TRIM(meal_name))
-                  = LOWER(TRIM(%s))
-            LIMIT 1
-            FOR UPDATE
-        """, (
-            user_id,
-            meal_name
-        ))
+            WHERE ((%s IS NOT NULL AND family_id = %s)
+                   OR (%s IS NULL AND user_id = %s))
+              AND LOWER(TRIM(meal_name)) = LOWER(TRIM(%s))
+            LIMIT 1 FOR UPDATE
+        """, (family_id, family_id, family_id, user_id, meal_name))
 
         if cursor.fetchone():
 
@@ -3014,10 +3293,11 @@ def add_meal():
                 cooking_type,
                 meal_type,
                 user_id,
+                family_id,
                 servings
             )
             VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s
+                %s, %s, %s, %s, %s, %s, %s, %s, %s
             )
         """, (
             meal_name,
@@ -3027,6 +3307,7 @@ def add_meal():
             cooking_type,
             meal_type,
             user_id,
+            family_id,
             original_servings
         ))
 
@@ -3042,8 +3323,10 @@ def add_meal():
                 product_name,
                 unit
             FROM products
-            WHERE user_id = %s
-        """, (user_id,))
+            WHERE ((%s IS NOT NULL AND family_id = %s)
+                   OR (%s IS NULL AND user_id = %s))
+            ORDER BY id
+        """, (family_id, family_id, family_id, user_id))
 
         products = cursor.fetchall()
         alias_map = get_ingredient_alias_map(cursor)
@@ -3082,6 +3365,8 @@ def add_meal():
                     (meal_id, step_order, step_text)
                 VALUES (%s, %s, %s)
             """, (meal_id, step_index, step_text))
+
+        record_audit_event(cursor, user_id, 'CREATE', 'Meals', 'Meal', meal_id, meal_name, f'Created meal {meal_name}.', get_active_family_id(cursor, user_id), {'servings': servings})
 
         conn.commit()
 
@@ -3133,12 +3418,15 @@ def update_meal_type(meal_id):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        cursor.execute("""
-            UPDATE meals SET meal_type = %s
-            WHERE id = %s AND user_id = %s
-        """, (meal_type, meal_id, user_id))
-        if cursor.rowcount == 0:
-            cursor.execute("SELECT id FROM meals WHERE id = %s AND user_id = %s", (meal_id, user_id))
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("UPDATE meals SET meal_type = %s WHERE id = %s AND family_id = %s", (meal_type, meal_id, family_id))
+            if cursor.rowcount == 0:
+                cursor.execute("SELECT id FROM meals WHERE id = %s AND family_id = %s", (meal_id, family_id))
+        else:
+            cursor.execute("UPDATE meals SET meal_type = %s WHERE id = %s AND user_id = %s", (meal_type, meal_id, user_id))
+            if cursor.rowcount == 0:
+                cursor.execute("SELECT id FROM meals WHERE id = %s AND user_id = %s", (meal_id, user_id))
             if not cursor.fetchone():
                 return jsonify({"error": "Meal not found"}), 404
         conn.commit()
@@ -3169,22 +3457,12 @@ def delete_meal(meal_id):
 
         conn.start_transaction()
 
-        # -----------------------------------
-        # CHECK MEAL BELONGS TO USER
-        # -----------------------------------
-
-        cursor.execute("""
-            SELECT
-                id,
-                meal_name
-            FROM meals
-            WHERE id = %s
-              AND user_id = %s
-            FOR UPDATE
-        """, (
-            meal_id,
-            user_id
-        ))
+        # Scope the meal to the active family, or to the individual account.
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("SELECT id, meal_name FROM meals WHERE id = %s AND family_id = %s FOR UPDATE", (meal_id, family_id))
+        else:
+            cursor.execute("SELECT id, meal_name FROM meals WHERE id = %s AND user_id = %s FOR UPDATE", (meal_id, user_id))
 
         meal = cursor.fetchone()
 
@@ -3216,14 +3494,10 @@ def delete_meal(meal_id):
         # DELETE MEAL
         # -----------------------------------
 
-        cursor.execute("""
-            DELETE FROM meals
-            WHERE id = %s
-              AND user_id = %s
-        """, (
-            meal_id,
-            user_id
-        ))
+        if family_id is not None:
+            cursor.execute("DELETE FROM meals WHERE id = %s AND family_id = %s", (meal_id, family_id))
+        else:
+            cursor.execute("DELETE FROM meals WHERE id = %s AND user_id = %s", (meal_id, user_id))
 
         if cursor.rowcount == 0:
 
@@ -3232,6 +3506,8 @@ def delete_meal(meal_id):
             return jsonify({
                 "error": "Meal could not be deleted"
             }), 404
+
+        record_audit_event(cursor, user_id, 'DELETE', 'Meals', 'Meal', meal_id, meal.get('meal_name') if isinstance(meal, dict) else 'Meal', 'Deleted a custom meal.', get_active_family_id(cursor, user_id))
 
         conn.commit()
 
@@ -3723,8 +3999,13 @@ def get_meal_cooking_history():
         start_date = request.args.get('start_date')
         end_date = request.args.get('end_date')
 
-        conditions = ["user_id = %s"]
-        params = [user_id]
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            conditions = ["family_id = %s"]
+            params = [family_id]
+        else:
+            conditions = ["user_id = %s"]
+            params = [user_id]
         recipe_type = request.args.get('recipe_type')
 
         if recipe_type in ('custom', 'global'):
@@ -3874,24 +4155,13 @@ def cook_meal(meal_id):
     try:
 
         conn.start_transaction()
+        family_id = get_active_family_id(cursor, user_id)
 
-        # -----------------------------------
-        # GET MEAL ONLY FOR LOGGED-IN USER
-        # -----------------------------------
-
-        cursor.execute("""
-            SELECT
-                id,
-                meal_name,
-                servings
-            FROM meals
-            WHERE id = %s
-              AND user_id = %s
-            FOR UPDATE
-        """, (
-            meal_id,
-            user_id
-        ))
+        # Resolve the meal within the authenticated family or personal account.
+        if family_id is not None:
+            cursor.execute("SELECT id, meal_name, servings FROM meals WHERE id = %s AND family_id = %s FOR UPDATE", (meal_id, family_id))
+        else:
+            cursor.execute("SELECT id, meal_name, servings FROM meals WHERE id = %s AND user_id = %s FOR UPDATE", (meal_id, user_id))
 
         meal = cursor.fetchone()
 
@@ -3925,15 +4195,13 @@ def cook_meal(meal_id):
 
             LEFT JOIN products p
                 ON p.id = mi.product_id
-                AND p.user_id = %s
+                AND ((%s IS NOT NULL AND p.family_id = %s)
+                     OR (%s IS NULL AND p.user_id = %s))
 
             WHERE mi.meal_id = %s
 
             ORDER BY mi.id
-        """, (
-            user_id,
-            meal_id
-        ))
+        """, (family_id, family_id, family_id, user_id, meal_id))
 
         rows = cursor.fetchall()
 
@@ -4477,18 +4745,9 @@ def cook_meal(meal_id):
 
             cursor.execute("""
                 INSERT INTO consumption (
-                    product_id,
-                    quantity_used,
-                    consumption_date,
-                    user_id
-                )
-                VALUES (%s, %s, %s, %s)
-            """, (
-                pid,
-                qty,
-                today,
-                user_id
-            ))
+                    product_id, quantity_used, consumption_date, user_id, family_id
+                ) VALUES (%s, %s, %s, %s, %s)
+            """, (pid, qty, today, user_id, family_id))
 
             # -----------------------------------
             # UPDATE STOCK ONLY FOR USER
@@ -4556,19 +4815,17 @@ def cook_meal(meal_id):
                 global_recipe_id,
                 recipe_type,
                 recipe_name_snapshot,
-                servings
+                servings,
+                family_id
             )
-            VALUES (%s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
         """, (
-            user_id,
-            meal_id,
-            global_recipe_id,
-            recipe_type,
-            meal['meal_name'],
-            requested_servings
+            user_id, meal_id, global_recipe_id, recipe_type,
+            meal['meal_name'], requested_servings, family_id
         ))
 
         # Commit inventory, consumption and cooking history together.
+        record_audit_event(cursor, user_id, 'COOK', 'Meals', 'Meal', meal_id, meal.get('meal_name'), f'Cooked {meal.get("meal_name")} for {requested_servings} serving(s).', get_active_family_id(cursor, user_id), {'servings': requested_servings, 'ingredients_used': len(consumed)})
         conn.commit()
 
         return jsonify({
@@ -7264,152 +7521,111 @@ def add_product_gallery_image():
 @app.route('/product-images', methods=['GET'])
 def get_user_product_images():
     user_id = session.get('user_id')
-
     if not user_id:
         return jsonify({"message": "Unauthorized"}), 401
-
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
-
     try:
-        cursor.execute("""
-            SELECT
-                upi.product_id,
-                upi.image_url,
-                p.product_name
-            FROM user_product_images upi
-            INNER JOIN products p ON p.id = upi.product_id
-            WHERE upi.user_id = %s
-              AND p.user_id = %s
-        """, (user_id, user_id))
-
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""
+                SELECT fpi.product_id, fpi.image_url, p.product_name
+                FROM family_shared_product_images fpi
+                JOIN products p ON p.id = fpi.product_id
+                WHERE fpi.family_id = %s AND p.family_id = %s
+                ORDER BY p.product_name
+            """, (family_id, family_id))
+        else:
+            cursor.execute("""
+                SELECT upi.product_id, upi.image_url, p.product_name
+                FROM user_product_images upi
+                JOIN products p ON p.id = upi.product_id
+                WHERE upi.user_id = %s AND p.user_id = %s
+            """, (user_id, user_id))
         return jsonify(cursor.fetchall()), 200
-
     except Exception as error:
         print("Get selected product images error:", error)
-        return jsonify({
-            "message": "Failed to load selected images"
-        }), 500
-
+        return jsonify({"message": "Failed to load selected images"}), 500
     finally:
         cursor.close()
         connection.close()
 
-
-# 4. SAVE or change the image for a user's product
 @app.route('/products/<int:product_id>/image', methods=['PUT'])
 def save_user_product_image(product_id):
     user_id = session.get('user_id')
-
     if not user_id:
         return jsonify({"message": "Unauthorized"}), 401
-
     data = request.get_json(silent=True) or {}
     image_url = str(data.get('image_url', '')).strip()
-
     if not image_url.startswith(('https://', 'http://')):
-        return jsonify({
-            "message": "A valid image URL is required"
-        }), 400
-
+        return jsonify({"message": "A valid image URL is required"}), 400
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
-
     try:
-        cursor.execute("""
-            SELECT id
-            FROM products
-            WHERE id = %s AND user_id = %s
-        """, (product_id, user_id))
-
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            if str(get_active_family_role(cursor, user_id) or '').lower() != 'admin':
+                return jsonify({"message": "Only the family admin can change shared product images"}), 403
+            cursor.execute("SELECT id FROM products WHERE id=%s AND family_id=%s LIMIT 1", (product_id, family_id))
+        else:
+            cursor.execute("SELECT id FROM products WHERE id=%s AND user_id=%s LIMIT 1", (product_id, user_id))
         if not cursor.fetchone():
             return jsonify({"message": "Product not found"}), 404
-
-        cursor.execute("""
-            SELECT id
-            FROM product_image_gallery
-            WHERE image_url = %s
-            LIMIT 1
-        """, (image_url,))
-
+        cursor.execute("SELECT id FROM product_image_gallery WHERE image_url=%s LIMIT 1", (image_url,))
         if not cursor.fetchone():
-            return jsonify({
-                "message": "Select an image from the shared gallery"
-            }), 400
-
-        cursor.execute("""
-            INSERT INTO user_product_images
-                (user_id, product_id, image_url)
-            VALUES (%s, %s, %s)
-            ON DUPLICATE KEY UPDATE
-                image_url = VALUES(image_url)
-        """, (user_id, product_id, image_url))
-
+            return jsonify({"message": "Select an image from the shared gallery"}), 400
+        if family_id is not None:
+            cursor.execute("""
+                INSERT INTO family_shared_product_images (family_id, product_id, image_url, updated_by)
+                VALUES (%s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE image_url=VALUES(image_url), updated_by=VALUES(updated_by), updated_at=CURRENT_TIMESTAMP
+            """, (family_id, product_id, image_url, user_id))
+        else:
+            cursor.execute("""
+                INSERT INTO user_product_images (user_id, product_id, image_url)
+                VALUES (%s, %s, %s)
+                ON DUPLICATE KEY UPDATE image_url=VALUES(image_url)
+            """, (user_id, product_id, image_url))
         connection.commit()
-
-        return jsonify({
-            "message": "Product image saved"
-        }), 200
-
+        return jsonify({"message": "Product image saved for the household" if family_id is not None else "Product image saved"}), 200
     except Exception as error:
         connection.rollback()
         print("Save product image error:", error)
-        return jsonify({
-            "message": "Failed to save product image"
-        }), 500
-
+        return jsonify({"message": "Failed to save product image"}), 500
     finally:
         cursor.close()
         connection.close()
 
-
-# 5. REMOVE a user's image selection
-# This does not delete the shared gallery image.
 @app.route('/products/<int:product_id>/image', methods=['DELETE'])
 def remove_user_product_image(product_id):
     user_id = session.get('user_id')
-
     if not user_id:
         return jsonify({"message": "Unauthorized"}), 401
-
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
-
     try:
-        cursor.execute("""
-            SELECT id
-            FROM products
-            WHERE id = %s AND user_id = %s
-        """, (product_id, user_id))
-
-        if not cursor.fetchone():
-            return jsonify({"message": "Product not found"}), 404
-
-        cursor.execute("""
-            DELETE FROM user_product_images
-            WHERE product_id = %s AND user_id = %s
-        """, (product_id, user_id))
-
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            if str(get_active_family_role(cursor, user_id) or '').lower() != 'admin':
+                return jsonify({"message": "Only the family admin can change shared product images"}), 403
+            cursor.execute("SELECT id FROM products WHERE id=%s AND family_id=%s LIMIT 1", (product_id, family_id))
+            if not cursor.fetchone():
+                return jsonify({"message": "Product not found"}), 404
+            cursor.execute("DELETE FROM family_shared_product_images WHERE family_id=%s AND product_id=%s", (family_id, product_id))
+        else:
+            cursor.execute("SELECT id FROM products WHERE id=%s AND user_id=%s LIMIT 1", (product_id, user_id))
+            if not cursor.fetchone():
+                return jsonify({"message": "Product not found"}), 404
+            cursor.execute("DELETE FROM user_product_images WHERE product_id=%s AND user_id=%s", (product_id, user_id))
         connection.commit()
-
-        return jsonify({
-            "message": "Product image selection removed"
-        }), 200
-
+        return jsonify({"message": "Product image selection removed"}), 200
     except Exception as error:
         connection.rollback()
         print("Remove product image error:", error)
-        return jsonify({
-            "message": "Failed to remove image selection"
-        }), 500
-
+        return jsonify({"message": "Failed to remove image selection"}), 500
     finally:
         cursor.close()
         connection.close()
-
-# Add this route in app.py in the PRODUCT IMAGE GALLERY section, after the
-# existing POST /product-image-gallery route.
-# It deletes only the selected shared gallery entry, never household products.
 
 @app.route('/product-image-gallery/<int:image_id>', methods=['DELETE'])
 def delete_product_gallery_image(image_id):
@@ -7574,153 +7790,111 @@ def add_meal_gallery_image():
 @app.route('/meal-images', methods=['GET'])
 def get_user_meal_images():
     user_id = session.get('user_id')
-
     if not user_id:
         return jsonify({"message": "Unauthorized"}), 401
-
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
-
     try:
-        cursor.execute("""
-            SELECT
-                umi.meal_id,
-                umi.image_url,
-                m.meal_name
-            FROM user_meal_images umi
-            INNER JOIN meals m ON m.id = umi.meal_id
-            WHERE umi.user_id = %s
-              AND m.user_id = %s
-        """, (user_id, user_id))
-
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""
+                SELECT fmi.meal_id, fmi.image_url, m.meal_name
+                FROM family_shared_meal_images fmi
+                JOIN meals m ON m.id=fmi.meal_id
+                WHERE fmi.family_id=%s AND m.family_id=%s
+            """, (family_id, family_id))
+        else:
+            cursor.execute("""
+                SELECT umi.meal_id, umi.image_url, m.meal_name
+                FROM user_meal_images umi
+                JOIN meals m ON m.id=umi.meal_id
+                WHERE umi.user_id=%s AND m.user_id=%s
+            """, (user_id, user_id))
         return jsonify(cursor.fetchall()), 200
-
     except Exception as error:
         print("Get selected meal images error:", error)
-        return jsonify({
-            "message": "Failed to load selected meal images"
-        }), 500
-
+        return jsonify({"message": "Failed to load selected meal images"}), 500
     finally:
         cursor.close()
         connection.close()
 
-
-# 4. SAVE OR CHANGE IMAGE FOR A USER'S MEAL
 @app.route('/meals/<int:meal_id>/image', methods=['PUT'])
 def save_user_meal_image(meal_id):
     user_id = session.get('user_id')
-
     if not user_id:
         return jsonify({"message": "Unauthorized"}), 401
-
     data = request.get_json(silent=True) or {}
     image_url = str(data.get('image_url', '')).strip()
-
     if not image_url.startswith(('https://', 'http://')):
-        return jsonify({
-            "message": "A valid image URL is required"
-        }), 400
-
+        return jsonify({"message": "A valid image URL is required"}), 400
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
-
     try:
-        # Verify this meal belongs to the logged-in user.
-        cursor.execute("""
-            SELECT id FROM meals
-            WHERE id = %s AND user_id = %s
-            LIMIT 1
-        """, (meal_id, user_id))
-
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            if str(get_active_family_role(cursor, user_id) or '').lower() != 'admin':
+                return jsonify({"message": "Only the family admin can change shared meal images"}), 403
+            cursor.execute("SELECT id FROM meals WHERE id=%s AND family_id=%s LIMIT 1", (meal_id, family_id))
+        else:
+            cursor.execute("SELECT id FROM meals WHERE id=%s AND user_id=%s LIMIT 1", (meal_id, user_id))
         if not cursor.fetchone():
             return jsonify({"message": "Meal not found"}), 404
-
-        # Only images from the shared MEAL gallery are accepted.
-        cursor.execute("""
-            SELECT id FROM meal_image_gallery
-            WHERE image_url = %s
-            LIMIT 1
-        """, (image_url,))
-
+        cursor.execute("SELECT id FROM meal_image_gallery WHERE image_url=%s LIMIT 1", (image_url,))
         if not cursor.fetchone():
-            return jsonify({
-                "message": "Select an image from the shared meal gallery"
-            }), 400
-
-        cursor.execute("""
-            INSERT INTO user_meal_images
-                (user_id, meal_id, image_url)
-            VALUES (%s, %s, %s)
-            ON DUPLICATE KEY UPDATE
-                image_url = VALUES(image_url)
-        """, (user_id, meal_id, image_url))
-
+            return jsonify({"message": "Select an image from the shared meal gallery"}), 400
+        if family_id is not None:
+            cursor.execute("""
+                INSERT INTO family_shared_meal_images (family_id, meal_id, image_url, updated_by)
+                VALUES (%s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE image_url=VALUES(image_url), updated_by=VALUES(updated_by), updated_at=CURRENT_TIMESTAMP
+            """, (family_id, meal_id, image_url, user_id))
+        else:
+            cursor.execute("""
+                INSERT INTO user_meal_images (user_id, meal_id, image_url)
+                VALUES (%s, %s, %s)
+                ON DUPLICATE KEY UPDATE image_url=VALUES(image_url)
+            """, (user_id, meal_id, image_url))
         connection.commit()
-
-        return jsonify({
-            "message": "Meal image saved successfully"
-        }), 200
-
+        return jsonify({"message": "Meal image saved for the household" if family_id is not None else "Meal image saved"}), 200
     except Exception as error:
         connection.rollback()
         print("Save meal image error:", error)
-        return jsonify({
-            "message": "Failed to save meal image"
-        }), 500
-
+        return jsonify({"message": "Failed to save meal image"}), 500
     finally:
         cursor.close()
         connection.close()
 
-
-# 5. REMOVE USER'S MEAL IMAGE SELECTION
-# Does not delete the meal or shared gallery image.
 @app.route('/meals/<int:meal_id>/image', methods=['DELETE'])
 def remove_user_meal_image(meal_id):
     user_id = session.get('user_id')
-
     if not user_id:
         return jsonify({"message": "Unauthorized"}), 401
-
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
-
     try:
-        cursor.execute("""
-            SELECT id FROM meals
-            WHERE id = %s AND user_id = %s
-            LIMIT 1
-        """, (meal_id, user_id))
-
-        if not cursor.fetchone():
-            return jsonify({"message": "Meal not found"}), 404
-
-        cursor.execute("""
-            DELETE FROM user_meal_images
-            WHERE meal_id = %s AND user_id = %s
-        """, (meal_id, user_id))
-
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            if str(get_active_family_role(cursor, user_id) or '').lower() != 'admin':
+                return jsonify({"message": "Only the family admin can change shared meal images"}), 403
+            cursor.execute("SELECT id FROM meals WHERE id=%s AND family_id=%s LIMIT 1", (meal_id, family_id))
+            if not cursor.fetchone():
+                return jsonify({"message": "Meal not found"}), 404
+            cursor.execute("DELETE FROM family_shared_meal_images WHERE family_id=%s AND meal_id=%s", (family_id, meal_id))
+        else:
+            cursor.execute("SELECT id FROM meals WHERE id=%s AND user_id=%s LIMIT 1", (meal_id, user_id))
+            if not cursor.fetchone():
+                return jsonify({"message": "Meal not found"}), 404
+            cursor.execute("DELETE FROM user_meal_images WHERE meal_id=%s AND user_id=%s", (meal_id, user_id))
         connection.commit()
-
-        return jsonify({
-            "message": "Meal image selection removed"
-        }), 200
-
+        return jsonify({"message": "Meal image selection removed"}), 200
     except Exception as error:
         connection.rollback()
         print("Remove meal image error:", error)
-        return jsonify({
-            "message": "Failed to remove meal image selection"
-        }), 500
-
+        return jsonify({"message": "Failed to remove meal image selection"}), 500
     finally:
         cursor.close()
         connection.close()
 
-
-# 6. DELETE SHARED MEAL GALLERY IMAGE - ADMIN ONLY
-# Clears selections for this image but never deletes meals or ingredients.
 @app.route('/meal-image-gallery/<int:image_id>', methods=['DELETE'])
 def delete_meal_gallery_image(image_id):
     user_id = session.get('user_id')

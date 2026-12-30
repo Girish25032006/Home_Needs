@@ -208,6 +208,7 @@ function ProductManagement({ onAddProduct }) {
    const [galleryProduct, setGalleryProduct] = useState(null)
    const [previewImage, setPreviewImage] = useState(null)
    const [imageBusy, setImageBusy] = useState(false)
+   const [familyRole, setFamilyRole] = useState('personal')
    const [showAllLowStock, setShowAllLowStock] = useState(false)
    const [sortOrder, setSortOrder] = useState('low-stock')
    const [showFilters, setShowFilters] = useState(false)
@@ -429,10 +430,20 @@ function ProductManagement({ onAddProduct }) {
    }
 
    useEffect(() => {
+      let active = true
+      fetch(`${API_URL}/family`, { credentials: 'include' })
+         .then(async response => {
+            if (!response.ok) return null
+            return response.json()
+         })
+         .then(data => {
+            if (active && data?.success) setFamilyRole(String(data.current_member_role || 'member').toLowerCase())
+         })
+         .catch(() => { if (active) setFamilyRole('personal') })
       fetchProductImages()
       const handleImagesUpdated = () => fetchProductImages()
       window.addEventListener('productImagesUpdated', handleImagesUpdated)
-      return () => window.removeEventListener('productImagesUpdated', handleImagesUpdated)
+      return () => { active = false; window.removeEventListener('productImagesUpdated', handleImagesUpdated) }
    }, [])
 
    const saveProductImage = async (product, imageUrl) => {
@@ -1011,8 +1022,15 @@ function ProductManagement({ onAddProduct }) {
                         {categoryProducts.map((product) => {
 
                            const estimatedStock = getEstimatedStock(product)
+                           const rawQuantity = product.quantity
+                           const actualStock = rawQuantity !== null && rawQuantity !== undefined && rawQuantity !== '' && Number.isFinite(Number(rawQuantity))
+                              ? Number(rawQuantity)
+                              : null
+                           const actualStockText = actualStock === null
+                              ? 'Quantity not available'
+                              : `${Number.isInteger(actualStock) ? actualStock : actualStock.toFixed(2)} ${product.unit || 'unit'}`
                            const isLowStock = estimatedStock !== null && estimatedStock <= LOW_STOCK_LIMIT
-                           // Visual indicator compares current stock with twice the low-stock threshold.
+                           // The stock meter remains based on AI-estimated stock.
                            const stockFill = estimatedStock === null ? 0 : Math.max(0, Math.min(100, (estimatedStock / (LOW_STOCK_LIMIT * 2)) * 100))
 
                            return (
@@ -1035,12 +1053,12 @@ function ProductManagement({ onAddProduct }) {
                                      <h3>{product.product_name}</h3>
                                      <p>{category}</p>
                                      <div className="product-stock">
-                                        <strong>{estimatedStock === null ? 'Learning...' : `${estimatedStock.toFixed(2)} ${product.unit}`}</strong>
+                                        <strong title="Current inventory quantity">Available: {actualStockText}</strong>
                                      </div>
                                      <div className="product-card-footer">
                                         <div className="product-price">₹{Number(product.price_per_unit ?? product.price ?? 0).toFixed(2)} / {String(product.purchase_unit || product.unit || 'unit').toLowerCase() === 'packet' ? 'packet' : (product.purchase_unit || product.unit || 'unit')}</div>
-                                        <span className={`stock-status ${isLowStock ? 'stock-low' : 'stock-available'}`}>
-                                           {estimatedStock === null ? 'AI Learning' : isLowStock ? '⚠️ Low Stock' : '✓ Available'}
+                                        <span className={`stock-status ${estimatedStock === null ? 'stock-available' : isLowStock ? 'stock-low' : 'stock-available'}`}>
+                                           {estimatedStock === null ? 'AI prediction learning' : isLowStock ? '⚠️ Low Stock' : '✓ AI estimate available'}
                                         </span>
                                      </div>
                                      <div className={`product-stock-meter ${isLowStock ? 'meter-low' : ''}`} role="img" aria-label={estimatedStock === null ? 'Stock level is being learned' : isLowStock ? 'Low stock level' : 'Available stock level'}>
@@ -1077,10 +1095,10 @@ function ProductManagement({ onAddProduct }) {
                                      </div>
                                      {imageMenuProduct === product.id && (
                                         <div className="product-image-menu">
-                                           <button type="button" onClick={() => { setGallerySearch(''); setAppliedGallerySearch(''); setGalleryProduct(product); setImageMenuProduct(null) }}>🖼️ Choose image</button>
+                                           {familyRole !== 'member' && <button type="button" onClick={() => { setGallerySearch(''); setAppliedGallerySearch(''); setGalleryProduct(product); setImageMenuProduct(null) }}>🖼️ Choose image</button>}
                                            {productImages[product.id] && <>
                                               <button type="button" onClick={() => { setPreviewImage({ url: productImages[product.id], name: product.product_name }); setImageMenuProduct(null) }}>🔍 Preview image</button>
-                                              <button type="button" disabled={imageBusy} onClick={() => removeProductImage(product)}>✕ Remove image</button>
+                                              {familyRole !== 'member' && <button type="button" disabled={imageBusy} onClick={() => removeProductImage(product)}>✕ Remove image</button>}
                                            </>}
                                         </div>
                                      )}

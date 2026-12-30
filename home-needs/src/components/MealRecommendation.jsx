@@ -335,6 +335,7 @@ function MealRecommendation({ expiringProduct = null }) {
   const [galleryLoading, setGalleryLoading] = useState(false)
 
   const [galleryError, setGalleryError] = useState('')
+  const [familyRole, setFamilyRole] = useState('personal')
 
   const [openMealMenuId, setOpenMealMenuId] = useState(null)
 
@@ -345,7 +346,15 @@ function MealRecommendation({ expiringProduct = null }) {
   const [imagePreviewName, setImagePreviewName] = useState('')
 
   useEffect(() => {
+    let active = true
+    fetch(`${API_URL}/family`, { credentials: 'include' })
+      .then(async response => response.ok ? response.json() : null)
+      .then(data => {
+        if (active && data?.success) setFamilyRole(String(data.current_member_role || 'member').toLowerCase())
+      })
+      .catch(() => { if (active) setFamilyRole('personal') })
     fetchIngredientAliases()
+    return () => { active = false }
   }, [])
 
   useEffect(() => {
@@ -2518,13 +2527,13 @@ function isIngredientSufficient(ingredient) {
 
   <label>Meal Image <span className="optional-label">(optional)</span></label>
 
-  <button type="button" className="meal-gallery-open-button" onClick={() => setShowMealGallery(true)}>
+  {familyRole !== 'member' && <button type="button" className="meal-gallery-open-button" onClick={() => setShowMealGallery(true)}>
 
     <span className="meal-gallery-open-icon">＋</span>
 
     <span>Upload Image <small>Choose from Meal Image Gallery</small></span>
 
-  </button>
+  </button>}
 
   {selectedMealImage && (
 
@@ -2536,7 +2545,7 @@ function isIngredientSufficient(ingredient) {
 
         <strong>Selected image</strong>
 
-        <button type="button" className="clear-meal-image" onClick={() => setSelectedMealImage('')}>Remove image</button>
+        {familyRole !== 'member' && <button type="button" className="clear-meal-image" onClick={() => setSelectedMealImage('')}>Remove image</button>}
 
       </div>
 
@@ -3051,11 +3060,11 @@ function isIngredientSufficient(ingredient) {
 
                           <div style={{ position: 'absolute', top: '38px', right: 0, width: '175px', padding: '6px', background: '#fff', border: '1px solid #e1e9e1', borderRadius: '12px', boxShadow: '0 8px 24px rgba(0,0,0,.16)', display: 'flex', flexDirection: 'column', gap: '3px' }}>
 
-                            <button type="button" onClick={() => { setSelectedMealForImage(savedMeal); setOpenMealMenuId(null); setShowMealGallery(true) }} style={mealMenuItemStyle}>🖼️ Choose image</button>
+                            {familyRole !== 'member' && <button type="button" onClick={() => { setSelectedMealForImage(savedMeal); setOpenMealMenuId(null); setShowMealGallery(true) }} style={mealMenuItemStyle}>🖼️ Choose image</button>}
 
                             <button type="button" onClick={() => { setOpenMealMenuId(null); if (hasPhoto) { setImagePreviewName(savedMeal?.meal_name || recipe.name || 'Meal image'); setImagePreview(previewUrl) } else window.alert('No image selected for this meal yet. Choose an image first.') }} style={mealMenuItemStyle}>👁️ Preview image</button>
 
-                            <button type="button" onClick={() => removeMealImage(savedMeal)} style={{ ...mealMenuItemStyle, color: '#c62828' }}>✕ Remove image</button>
+                            {familyRole !== 'member' && <button type="button" onClick={() => removeMealImage(savedMeal)} style={{ ...mealMenuItemStyle, color: '#c62828' }}>✕ Remove image</button>}
 
                             <div style={{ height: '1px', background: '#edf1ed', margin: '4px 2px' }} />
 

@@ -194,11 +194,37 @@ function ProductManagement({ onAddProduct }) {
 
    const [editingProduct, setEditingProduct] = useState(null)
    const [pmToast, setPmToast] = useState(null)
+   const [deleteProductTarget, setDeleteProductTarget] = useState(null)
+   const [deleteBusy, setDeleteBusy] = useState(false)
 
    const showPmToast = (type, message) => {
       setPmToast({ type, message })
       window.clearTimeout(showPmToast.timeoutId)
       showPmToast.timeoutId = window.setTimeout(() => setPmToast(null), 3200)
+   }
+
+   const confirmDeleteProduct = async () => {
+      if (!deleteProductTarget || deleteBusy) return
+      setDeleteBusy(true)
+      try {
+         const response = await fetch(`${API_URL}/products/${deleteProductTarget.id}`, {
+            method: 'DELETE', credentials: 'include'
+         })
+         const data = await response.json()
+         if (response.ok) {
+            setDeleteProductTarget(null)
+            showPmToast('success', 'Product deleted successfully!')
+            await fetchProducts()
+            window.dispatchEvent(new CustomEvent('productsUpdated'))
+         } else {
+            showPmToast('error', data.message || 'Failed to delete product')
+         }
+      } catch (error) {
+         console.error('Error deleting product:', error)
+         showPmToast('error', 'Unable to connect to backend')
+      } finally {
+         setDeleteBusy(false)
+      }
    }
    const [galleryImages, setGalleryImages] = useState([])
    const [gallerySearch, setGallerySearch] = useState('')
@@ -459,6 +485,7 @@ function ProductManagement({ onAddProduct }) {
          setProductImages((current) => ({ ...current, [product.id]: imageUrl }))
          setGalleryProduct(null)
          setImageMenuProduct(null)
+         showPmToast('success', 'Product image updated successfully!')
       } catch (error) { console.error('Error saving product image:', error); showPmToast('error', 'Unable to connect to backend') }
       finally { setImageBusy(false) }
    }
@@ -471,6 +498,7 @@ function ProductManagement({ onAddProduct }) {
          if (!response.ok) { showPmToast('error', data.message || 'Unable to remove product image'); return }
          setProductImages((current) => { const updated = { ...current }; delete updated[product.id]; return updated })
          setImageMenuProduct(null)
+         showPmToast('success', 'Product image removed successfully!')
       } catch (error) { console.error('Error removing product image:', error); showPmToast('error', 'Unable to connect to backend') }
       finally { setImageBusy(false) }
    }
@@ -730,9 +758,22 @@ function ProductManagement({ onAddProduct }) {
        <div className="product-management">
          {pmToast && (
             <div className={`pm-toast ${pmToast.type}`} role="status" aria-live="polite">
-               <span className="pm-toast-mark">{pmToast.type === 'error' ? '!' : '✓'}</span>
+               <span className="pm-toast-mark">{pmToast.type === 'error' ? '!' : pmToast.type === 'warning' ? '!' : pmToast.type === 'info' ? 'i' : '✓'}</span>
                <span>{pmToast.message}</span>
                <button type="button" aria-label="Dismiss notification" onClick={() => setPmToast(null)}>×</button>
+            </div>
+         )}
+         {deleteProductTarget && (
+            <div className="pm-confirm-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !deleteBusy) setDeleteProductTarget(null) }}>
+               <section className="pm-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="pm-delete-title" aria-describedby="pm-delete-description">
+                  <div className="pm-confirm-icon" aria-hidden="true">!</div>
+                  <h2 id="pm-delete-title">Delete product?</h2>
+                  <p id="pm-delete-description">Are you sure you want to delete <strong>{deleteProductTarget.product_name}</strong>? This action cannot be undone.</p>
+                  <div className="pm-confirm-actions">
+                     <button type="button" className="pm-confirm-cancel" disabled={deleteBusy} onClick={() => setDeleteProductTarget(null)}>Cancel</button>
+                     <button type="button" className="pm-confirm-delete" disabled={deleteBusy} onClick={confirmDeleteProduct}>{deleteBusy ? 'Deleting…' : 'Delete product'}</button>
+                  </div>
+               </section>
             </div>
          )}
 
@@ -1023,9 +1064,13 @@ function ProductManagement({ onAddProduct }) {
 
                            const estimatedStock = getEstimatedStock(product)
                            const rawQuantity = product.quantity
-                           const actualStock = rawQuantity !== null && rawQuantity !== undefined && rawQuantity !== '' && Number.isFinite(Number(rawQuantity))
+                           const databaseStock = rawQuantity !== null && rawQuantity !== undefined && rawQuantity !== '' && Number.isFinite(Number(rawQuantity))
                               ? Number(rawQuantity)
                               : null
+                           // Keep Inventory's Available stock aligned with the Current Stock
+                           // shown by AI Prediction. Use the database quantity only as a
+                           // fallback while a prediction is unavailable.
+                           const actualStock = estimatedStock !== null ? estimatedStock : databaseStock
                            const actualStockText = actualStock === null
                               ? 'Quantity not available'
                               : `${Number.isInteger(actualStock) ? actualStock : actualStock.toFixed(2)} ${product.unit || 'unit'}`
@@ -1072,33 +1117,17 @@ function ProductManagement({ onAddProduct }) {
                                         <button type="button" onClick={() => handleEdit(product)} title="Edit" aria-label={`Edit ${product.product_name}`}>✏️</button>
                                         <button
                                            type="button"
-                                           onClick={async () => {
-                                              if (!window.confirm(`Delete ${product.product_name}?`)) return
-                                              try {
-                                                 const response = await fetch(`${API_URL}/products/${product.id}`, {
-                                                    method: 'DELETE', credentials: 'include'
-                                                 })
-                                                 const data = await response.json()
-                                                 if (response.ok) {
-                                                    showPmToast('success', 'Product deleted successfully!')
-                                                    await fetchProducts()
-                                                    window.dispatchEvent(new CustomEvent('productsUpdated'))
-                                                 } else showPmToast('error', data.message || 'Failed to delete product')
-                                              } catch (error) {
-                                                 console.error('Error deleting product:', error)
-                                                 showPmToast('error', 'Unable to connect to backend')
-                                              }
-                                           }}
+                                           onClick={() => setDeleteProductTarget(product)}
                                            title="Delete"
                                            aria-label={`Delete ${product.product_name}`}
                                         >🗑️</button>
                                      </div>
                                      {imageMenuProduct === product.id && (
                                         <div className="product-image-menu">
-                                           {familyRole !== 'member' && <button type="button" onClick={() => { setGallerySearch(''); setAppliedGallerySearch(''); setGalleryProduct(product); setImageMenuProduct(null) }}>🖼️ Choose image</button>}
+                                           <button type="button" onClick={() => { setGallerySearch(''); setAppliedGallerySearch(''); setGalleryProduct(product); setImageMenuProduct(null) }}>🖼️ Choose image</button>
                                            {productImages[product.id] && <>
                                               <button type="button" onClick={() => { setPreviewImage({ url: productImages[product.id], name: product.product_name }); setImageMenuProduct(null) }}>🔍 Preview image</button>
-                                              {familyRole !== 'member' && <button type="button" disabled={imageBusy} onClick={() => removeProductImage(product)}>✕ Remove image</button>}
+                                              <button type="button" disabled={imageBusy} onClick={() => removeProductImage(product)}>✕ Remove image</button>
                                            </>}
                                         </div>
                                      )}

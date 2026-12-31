@@ -2894,7 +2894,7 @@
 
 .product-management .pm-calendar-footer button { padding:6px 9px; border:0; border-radius:8px; color:#087443; background:#eaf6ec; font:inherit; font-size:11px; font-weight:750; cursor:pointer; }
 
-.product-management .pm-toast { position:fixed; z-index:3000; top:18px; right:18px; display:flex; align-items:center; gap:10px; width:min(360px, calc(100vw - 32px)); padding:13px 14px; border:1px solid #cde8d2; border-radius:14px; color:#174b35; background:#f5fff5; box-shadow:0 12px 32px rgba(10,62,39,.18); font-size:13px; font-weight:750; animation:pm-toast-in .2s ease-out; }
+.product-management .pm-toast { position:fixed; z-index:2147483647; top:calc(78px + env(safe-area-inset-top, 0px)); right:18px; display:flex; align-items:center; gap:10px; width:min(360px, calc(100vw - 32px)); padding:13px 14px; border:1px solid #cde8d2; border-radius:14px; color:#174b35; background:#f5fff5; box-shadow:0 12px 32px rgba(10,62,39,.18); font-size:13px; font-weight:750; animation:pm-toast-in .2s ease-out; }
 
 .product-management .pm-toast-mark { display:grid; place-items:center; flex:0 0 25px; width:25px; height:25px; border-radius:50%; color:#fff; background:#16834a; font-size:14px; }
 
@@ -2902,7 +2902,7 @@
 
 @keyframes pm-toast-in { from { opacity:0; transform:translateY(-7px); } to { opacity:1; transform:translateY(0); } }
 
-@media (max-width:600px) { .product-management .pm-date-trigger { min-height:44px; font-size:14px; } .product-management .pm-calendar-popover { width:min(300px, calc(100vw - 54px)); } .product-management .pm-toast { top:12px; right:12px; } }
+@media (max-width:600px) { .product-management .pm-date-trigger { min-height:44px; font-size:14px; } .product-management .pm-calendar-popover { width:min(300px, calc(100vw - 54px)); } .product-management .pm-toast { top:calc(78px + env(safe-area-inset-top, 0px)); right:12px; } }
 
 
 
@@ -2953,4 +2953,75 @@
 /* Keep the open calendar above the surrounding edit form */
 .product-management .pm-date-picker:has(.pm-calendar-popover) {
   z-index: 2200;
+}
+
+
+/* Inventory toast notification variants */
+.product-management .pm-toast.success { color:#174b35; background:#f1fff5; border-color:#b9e5c6; }
+.product-management .pm-toast.success .pm-toast-mark { background:#16834a; }
+.product-management .pm-toast.error { color:#762626; background:#fff4f3; border-color:#f0c3bf; }
+.product-management .pm-toast.error .pm-toast-mark { background:#c63838; }
+.product-management .pm-toast.warning { color:#70450b; background:#fff9e9; border-color:#f0d69b; }
+.product-management .pm-toast.warning .pm-toast-mark { background:#d58a12; }
+.product-management .pm-toast.info { color:#17436d; background:#f1f7ff; border-color:#bfd7f2; }
+.product-management .pm-toast.info .pm-toast-mark { background:#2876bd; }
+.product-management .pm-toast button { min-width:28px; min-height:28px; border-radius:7px; }
+.product-management .pm-toast button:hover { background:rgba(80,100,90,.10); }
+
+/* Custom delete confirmation dialog */
+.product-management .pm-confirm-backdrop { position:fixed; inset:0; z-index:3100; display:grid; place-items:center; padding:20px; background:rgba(12,24,18,.48); backdrop-filter:blur(3px); }
+.product-management .pm-confirm-dialog { width:min(420px, 100%); padding:25px; border:1px solid #e2e9e2; border-radius:20px; color:#20352a; background:#fffefa; box-shadow:0 24px 70px rgba(0,0,0,.25); text-align:center; animation:pm-dialog-in .18s ease-out; }
+.product-management .pm-confirm-icon { display:grid; place-items:center; width:46px; height:46px; margin:0 auto 13px; border-radius:50%; color:#a52d2d; background:#ffeded; font-size:25px; font-weight:850; }
+.product-management .pm-confirm-dialog h2 { margin:0 0 9px; font-size:19px; font-weight:850; }
+.product-management .pm-confirm-dialog p { margin:0; color:#65766b; font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
+.product-management .pm-confirm-actions { display:flex; justify-content:center; gap:10px; margin-top:22px; }
+.product-management .pm-confirm-actions button { min-height:42px; padding:0 17px; border:1px solid transparent; border-radius:10px; font:inherit; font-size:13px; font-weight:800; cursor:pointer; }
+.product-management .pm-confirm-actions button:disabled { opacity:.6; cursor:not-allowed; }
+.product-management .pm-confirm-cancel { color:#385347; background:#edf3ee; border-color:#dce7de !important; }
+.product-management .pm-confirm-delete { color:#fff; background:#c63838; }
+.product-management .pm-confirm-delete:hover { background:#a92d2d; }
+@keyframes pm-dialog-in { from { opacity:0; transform:translateY(6px) scale(.98); } to { opacity:1; transform:translateY(0) scale(1); } }
+
+@media (prefers-color-scheme: dark) {
+  .product-management .pm-toast.success { color:#c8f3d5; background:#123324; border-color:#285d40; }
+  .product-management .pm-toast.error { color:#ffd0cc; background:#3b1d1d; border-color:#713333; }
+  .product-management .pm-toast.warning { color:#ffe2a6; background:#382a12; border-color:#72521d; }
+  .product-management .pm-toast.info { color:#c9e2ff; background:#172c43; border-color:#315579; }
+  .product-management .pm-toast button { color:inherit; }
+  .product-management .pm-confirm-dialog { color:#e5eee7; background:#1c2921; border-color:#35483a; }
+  .product-management .pm-confirm-dialog p { color:#b2c2b7; }
+  .product-management .pm-confirm-cancel { color:#d8e8dc; background:#304238; border-color:#435b4a !important; }
+}
+@media (max-width:600px) {
+  .product-management .pm-confirm-dialog { padding:22px 18px; }
+  .product-management .pm-confirm-actions { flex-direction:column-reverse; }
+  .product-management .pm-confirm-actions button { width:100%; min-height:44px; }
+}
+
+/* Keep the open image menu above its own product card and nearby cards. */
+.product-management .product-card:has(.product-image-menu) {
+  position: relative;
+  z-index: 100;
+}
+
+.product-management .product-card:has(.product-image-menu) .product-actions-column {
+  z-index: 130;
+}
+
+.product-management .product-card:has(.product-image-menu) .product-image-menu {
+  z-index: 1400;
+}
+
+@media (max-width: 600px) {
+  .product-management .product-card:has(.product-image-menu) {
+    z-index: 100;
+  }
+
+  .product-management .product-card:has(.product-image-menu) .product-image-menu {
+    top: calc(100% + 6px);
+    right: 0;
+    width: 155px;
+    min-width: 155px;
+    max-width: calc(100vw - 32px);
+  }
 }

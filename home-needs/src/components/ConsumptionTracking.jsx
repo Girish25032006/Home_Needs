@@ -23,6 +23,15 @@ function ConsumptionTracking() {
   const [toast, setToast] = useState(null)
   const toastTimerRef = useRef(null)
 
+  // Prefer AI-estimated stock; fall back to saved quantity if no estimate exists.
+  const getAvailableStock = (product) => {
+    if (!product) return null
+    const estimate = Number(product.estimated_stock)
+    if (product.estimated_stock !== null && product.estimated_stock !== undefined && product.estimated_stock !== '' && Number.isFinite(estimate)) return estimate
+    const savedQuantity = Number(product.quantity)
+    return product.quantity !== null && product.quantity !== undefined && product.quantity !== '' && Number.isFinite(savedQuantity) ? savedQuantity : null
+  }
+
   const showToast = (message, type = 'info') => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
     setToast({ message, type })
@@ -142,21 +151,32 @@ function ConsumptionTracking() {
 
       if (response.ok) {
 
-        setProducts(
-
-          Array.isArray(data)
-
-            ? data
-
-            : []
-
-        )
+        const productList = Array.isArray(data) ? data : []
+        let predictionList = []
+        try {
+          const predictionResponse = await fetch(`${API_URL}/ai-predictions`, { credentials: 'include' })
+          const predictionData = await predictionResponse.json()
+          if (predictionResponse.ok) {
+            predictionList = Array.isArray(predictionData) ? predictionData : (Array.isArray(predictionData.predictions) ? predictionData.predictions : [])
+          }
+        } catch (predictionError) {
+          console.warn('Unable to fetch AI-estimated stock:', predictionError)
+        }
+        const predictionByProductId = new Map(predictionList.map((prediction) => [
+          String(prediction.product_id ?? prediction.id),
+          prediction.estimated_stock ?? prediction.current_stock
+        ]))
+        const productsWithEstimates = productList.map((product) => ({
+          ...product,
+          estimated_stock: predictionByProductId.get(String(product.id)) ?? null
+        }))
+        setProducts(productsWithEstimates)
 
         // Keep the product field empty until the user searches and selects
 
         // a product. Suggestions come only from Product Management.
 
-        if (!Array.isArray(data) || data.length === 0) {
+        if (productsWithEstimates.length === 0) {
 
           setProductName('')
 
@@ -166,7 +186,7 @@ function ConsumptionTracking() {
 
           setProductName((previous) => {
 
-            const stillExists = data.find((product) =>
+            const stillExists = productsWithEstimates.find((product) =>
 
               String(product.product_name || '').trim().toLowerCase() ===
 
@@ -380,18 +400,10 @@ function ConsumptionTracking() {
 
     }
 
-    if (
-
-      Number(quantity) >
-
-      Number(selectedProduct.quantity)
-
-    ) {
-
-      showToast(`Only ${selectedProduct.quantity} ${selectedProduct.unit} available in stock.`, 'warning')
-
+    const availableStock = getAvailableStock(selectedProduct)
+    if (availableStock !== null && Number(quantity) > availableStock) {
+      showToast(`Only ${formatQuantity(availableStock)} ${selectedProduct.unit} available in stock.`, 'warning')
       return
-
     }
 
     if (!confirmed) {
@@ -974,7 +986,7 @@ function ConsumptionTracking() {
                       }}
                     >
                       <span>{product.product_name}</span>
-                      <small>{formatQuantity(Number(product.quantity || 0))} {product.unit || ''} available</small>
+                      <small>{getAvailableStock(product) === null ? 'AI estimate unavailable' : `${formatQuantity(getAvailableStock(product))} ${product.unit || ''} available`}</small>
                     </button>
                   ))}
                 {!products.some((product) => String(product.product_name || '').toLowerCase().includes(productName.trim().toLowerCase())) &&
@@ -1705,7 +1717,9 @@ function ConsumptionTracking() {
 
                 <strong>
 
-                  {formatQuantity(Number(selectedProductForConfirm()?.quantity ?? 0))} {unit}
+                  {getAvailableStock(selectedProductForConfirm()) === null
+                    ? 'AI estimate unavailable'
+                    : `${formatQuantity(getAvailableStock(selectedProductForConfirm()))} ${unit}`}
 
                 </strong>
 

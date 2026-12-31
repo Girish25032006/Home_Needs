@@ -269,7 +269,7 @@ function AcceptFamilyInvitation() {
 }
 
 
-function FamilyManagement() {
+function FamilyManagement({ canManageFamily = false }) {
   const [family, setFamily] = useState(null)
   const [members, setMembers] = useState([])
   const [email, setEmail] = useState('')
@@ -333,6 +333,7 @@ function FamilyManagement() {
           <h2 style={{ marginTop: 0, color: '#075b3c' }}>{family.family_name}</h2>
           <p style={{ color: '#68776d' }}>Active family members: <strong>{members.length}</strong></p>
         </section>
+        {canManageFamily && (
         <section style={{ background: '#fff', border: '1px solid #e2eee5', borderRadius: 16, padding: 22, marginBottom: 20 }}>
           <h2 style={{ marginTop: 0, color: '#075b3c' }}>Invite a Family Member</h2>
           <p style={{ color: '#68776d' }}>Enter their email address. They must accept the invitation using the same verified email.</p>
@@ -342,6 +343,7 @@ function FamilyManagement() {
           </form>
           <small style={{ display: 'block', marginTop: 12, color: '#7b887f' }}>Invitation link expires after 24 hours.</small>
         </section>
+        )}
         <section style={{ background: '#fff', border: '1px solid #e2eee5', borderRadius: 16, padding: 22 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <h2 style={{ margin: 0, color: '#075b3c' }}>Family Members</h2>
@@ -471,6 +473,10 @@ function App() {
 
 
   const [user, setUser] = useState(null)
+  const [familyRole, setFamilyRole] = useState(null)
+  const isPlatformOwner = String(user?.role || '').toLowerCase() === 'owner'
+  const isFamilyAdmin = familyRole === 'admin'
+  const canManageFamily = isPlatformOwner || isFamilyAdmin
 
 
 
@@ -771,6 +777,41 @@ function App() {
 
   }, [])
 
+  // Family membership role is separate from the platform-owner role.
+  useEffect(() => {
+    let active = true
+    if (!user) {
+      setFamilyRole(null)
+      return undefined
+    }
+    const loadFamilyRole = async () => {
+      try {
+        const response = await fetch(`${API_URL}/family`, {
+          credentials: 'include',
+          headers: { Accept: 'application/json' }
+        })
+        const data = await response.json().catch(() => ({}))
+        if (!active) return
+        setFamilyRole(response.ok ? (data.current_member_role || data.currentMemberRole || null) : null)
+      } catch (error) {
+        if (!active) return
+        setFamilyRole(null)
+        console.error('Family role check failed:', error)
+      }
+    }
+    loadFamilyRole()
+    return () => { active = false }
+  }, [user])
+
+  useEffect(() => {
+    if (!user) return
+    if (['admin-ingredients', 'admin-images', 'meal-images'].includes(page) && !isPlatformOwner) {
+      setPage('dashboard')
+    } else if (page === 'family-management' && !canManageFamily) {
+      setPage('dashboard')
+    }
+  }, [user, page, isPlatformOwner, canManageFamily])
+
 
 
 
@@ -899,6 +940,7 @@ function App() {
 
 
     setUser(null)
+    setFamilyRole(null)
 
 
 
@@ -4348,7 +4390,7 @@ function App() {
                 </>
               )}
 
-              {user?.role === 'admin' && item.id === 'analytics' && (
+              {canManageFamily && item.id === 'analytics' && (
                 <>
                   <button
                     type="button"
@@ -4373,6 +4415,7 @@ function App() {
 
                   {adminManagementOpen && (
                     <div className="meal-cooking-submenu" id="admin-management-submenu">
+                      {canManageFamily && (
                       <button
                         type="button"
                         className={`nav-subitem ${page === 'family-management' ? 'active' : ''}`}
@@ -4384,7 +4427,10 @@ function App() {
                         <span className="nav-subitem-icon" aria-hidden="true">👨‍👩‍👧‍👦</span>
                         <span>Family Management</span>
                       </button>
+                      )}
 
+                      {isPlatformOwner && (
+                        <>
                       <button
                         type="button"
                         className={`nav-subitem ${page === 'admin-ingredients' ? 'active' : ''}`}
@@ -4420,6 +4466,8 @@ function App() {
                         <span className="nav-subitem-icon" aria-hidden="true">🍲</span>
                         <span>Add Meal Image</span>
                       </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </>
@@ -5693,16 +5741,16 @@ function App() {
 
           )}
           {page === 'audit-log' && <AuditLog />}
-          {page === 'admin-ingredients' && user?.role === 'admin' && (
+          {page === 'admin-ingredients' && isPlatformOwner && (
             <AdminIngredientManagement />
           )}
-          {page === 'admin-images' && user?.role === 'admin' && (
+          {page === 'admin-images' && isPlatformOwner && (
             <AdminImageGallery />
           )}
-          {page === 'meal-images' && user?.role === 'admin' && (
+          {page === 'meal-images' && isPlatformOwner && (
             <MealImageGallery />
           )}
-          {page === 'family-management' && user?.role === 'admin' && <FamilyManagement />}
+          {page === 'family-management' && canManageFamily && <FamilyManagement canManageFamily={canManageFamily} />}
 
 
 

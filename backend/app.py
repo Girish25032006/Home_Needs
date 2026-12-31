@@ -142,10 +142,22 @@ def auto_link_unmatched_recipe_ingredients(cursor, user_id):
 
     return linked_count
 
-def require_admin(cursor, user_id):
-    cursor.execute("SELECT role FROM users WHERE id = %s", (user_id,))
+def require_platform_owner(cursor, user_id):
+    """Check platform-wide owner permissions, not family membership role.
+
+    For backward compatibility, the existing users.role='admin' value remains
+    the platform-owner marker. Family Admin permissions are stored separately
+    in family_members.role and never grant global settings access.
+    """
+    cursor.execute("SELECT role FROM users WHERE id = %s LIMIT 1", (user_id,))
     user = cursor.fetchone()
-    return bool(user and str(user.get('role', '')).lower() == 'admin')
+    role = str((user or {}).get('role', '')).strip().lower()
+    return role == 'admin'
+
+
+def require_admin(cursor, user_id):
+    """Backward-compatible alias for legacy global-admin route checks."""
+    return require_platform_owner(cursor, user_id)
 
 from auth import auth_bp
 
@@ -839,149 +851,103 @@ def update_product(product_id):
 
 @app.route('/products/<int:product_id>', methods=['DELETE'])
 def delete_product(product_id):
+    """Delete a product and every row that references it.
 
+    A solo user may delete their own product. In a shared family, only an
+    active Family Admin may delete a family product. All dependent rows are
+    removed by product_id so records created by other family members cannot
+    leave a foreign-key reference behind.
+    """
     user_id = session.get('user_id')
-
     if not user_id:
-        return {
-            "message": "Unauthorized"
-        }, 401
+        return jsonify({"message": "Unauthorized"}), 401
 
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
 
     try:
-        # Start transaction
         connection.start_transaction()
 
-        # -------------------------------------------------
-        # 1. Check that product belongs to logged-in user
-        # -------------------------------------------------
+        family_id = get_active_family_id(cursor, user_id)
+        family_role = get_active_family_role(cursor, user_id)
 
+        # Lock the product and verify the caller's permission.
         cursor.execute("""
-            SELECT id, product_name
+            SELECT id, product_name, user_id, family_id
             FROM products
             WHERE id = %s
-              AND user_id = %s
             FOR UPDATE
-        """, (product_id, user_id))
-
+        """, (product_id,))
         product = cursor.fetchone()
 
         if not product:
             connection.rollback()
+            return jsonify({"message": "Product not found"}), 404
 
-            return {
-                "message": "Product not found or does not belong to this user"
-            }, 404
+        product_family_id = product.get('family_id')
+        product_owner_id = product.get('user_id')
+        is_owner = str(product_owner_id) == str(user_id)
+        is_family_admin = (
+            product_family_id is not None
+            and family_id is not None
+            and str(product_family_id) == str(family_id)
+            and str(family_role or '').lower() == 'admin'
+        )
 
-        # -------------------------------------------------
-        # 2. Delete consumption records
-        # -------------------------------------------------
+        if not is_owner and not is_family_admin:
+            connection.rollback()
+            return jsonify({
+                "message": "You do not have permission to delete this product"
+            }), 403
 
-        cursor.execute("""
-            DELETE FROM consumption
-            WHERE product_id = %s
-              AND user_id = %s
-        """, (product_id, user_id))
-
+        # Product IDs are unique. Remove all dependent records for this
+        # product, including records created by other members of its family.
+        cursor.execute("DELETE FROM consumption WHERE product_id = %s", (product_id,))
         deleted_consumption = cursor.rowcount
 
-        # -------------------------------------------------
-        # 3. Delete purchase history
-        # -------------------------------------------------
-
-        cursor.execute("""
-            DELETE FROM purchases
-            WHERE product_id = %s
-              AND user_id = %s
-        """, (product_id, user_id))
-
+        cursor.execute("DELETE FROM purchases WHERE product_id = %s", (product_id,))
         deleted_purchases = cursor.rowcount
 
-        # -------------------------------------------------
-        # 4. Delete AI prediction history
-        # -------------------------------------------------
-
-        cursor.execute("""
-            DELETE FROM ai_predictions
-            WHERE product_id = %s
-              AND user_id = %s
-        """, (product_id, user_id))
-
+        cursor.execute("DELETE FROM ai_predictions WHERE product_id = %s", (product_id,))
         deleted_predictions = cursor.rowcount
 
-        # -------------------------------------------------
-        # 5. Delete shopping-list records
-        # -------------------------------------------------
-
-        cursor.execute("""
-            DELETE FROM shopping_list
-            WHERE product_id = %s
-              AND user_id = %s
-        """, (product_id, user_id))
-
+        cursor.execute("DELETE FROM shopping_list WHERE product_id = %s", (product_id,))
         deleted_shopping_items = cursor.rowcount
 
-        # -------------------------------------------------
-        # 6. Delete product-specific reminder settings
-        # -------------------------------------------------
-
-        cursor.execute("""
-            DELETE FROM product_reminder_settings
-            WHERE product_id = %s
-              AND user_id = %s
-        """, (product_id, user_id))
-
+        cursor.execute("DELETE FROM product_reminder_settings WHERE product_id = %s", (product_id,))
         deleted_reminder_settings = cursor.rowcount
 
-        # -------------------------------------------------
-        # 7. Delete meal ingredient links for this product
-        # -------------------------------------------------
-        #
-        # The meal itself is NOT deleted.
-        # Only the connection between the meal and this
-        # product is removed.
-        #
-
-        cursor.execute("""
-            DELETE FROM meal_ingredients
-            WHERE product_id = %s
-        """, (product_id,))
-
+        # Remove only the product link; keep the meal itself.
+        cursor.execute("DELETE FROM meal_ingredients WHERE product_id = %s", (product_id,))
         deleted_meal_ingredients = cursor.rowcount
 
-        # -------------------------------------------------
-        # 8. Finally delete the product itself
-        # -------------------------------------------------
-
-        cursor.execute("""
-            DELETE FROM products
-            WHERE id = %s
-              AND user_id = %s
-        """, (product_id, user_id))
-
+        cursor.execute("DELETE FROM products WHERE id = %s", (product_id,))
         deleted_product = cursor.rowcount
 
-        if deleted_product == 0:
+        if deleted_product != 1:
             connection.rollback()
+            return jsonify({"message": "Product could not be deleted"}), 409
 
-            return {
-                "message": "Product could not be deleted"
-            }, 404
-
-        # -------------------------------------------------
-        # 9. Commit everything together
-        # -------------------------------------------------
-
-        record_audit_event(cursor, user_id, 'DELETE', 'Inventory', 'Product', product_id, product.get('product_name'), f'Deleted {product.get("product_name") or "a product"} and its linked records.', get_active_family_id(cursor, user_id), {'deleted': {'consumption': deleted_consumption, 'purchases': deleted_purchases, 'predictions': deleted_predictions, 'shopping_items': deleted_shopping_items}})
+        record_audit_event(
+            cursor, user_id, 'DELETE', 'Inventory', 'Product', product_id,
+            product.get('product_name'),
+            f'Deleted {product.get("product_name") or "a product"} and its linked records.',
+            product_family_id,
+            {'deleted': {
+                'consumption': deleted_consumption,
+                'purchases': deleted_purchases,
+                'predictions': deleted_predictions,
+                'shopping_items': deleted_shopping_items,
+                'product_reminder_settings': deleted_reminder_settings,
+                'meal_ingredients': deleted_meal_ingredients
+            }}
+        )
 
         connection.commit()
-
-        return {
+        return jsonify({
             "message": "Product and all related records deleted successfully",
             "product_id": product_id,
-            "product_name": product["product_name"],
+            "product_name": product.get('product_name'),
             "deleted": {
                 "product": deleted_product,
                 "consumption": deleted_consumption,
@@ -991,25 +957,17 @@ def delete_product(product_id):
                 "product_reminder_settings": deleted_reminder_settings,
                 "meal_ingredients": deleted_meal_ingredients
             }
-        }, 200
+        }), 200
 
     except Exception as error:
-
-        # If anything fails, restore everything
         connection.rollback()
-
-        print(
-            "Delete product error:",
-            error
-        )
-
-        return {
+        print("Delete product error:", error)
+        return jsonify({
             "message": "Failed to delete product and related records",
             "error": str(error)
-        }, 500
+        }), 500
 
     finally:
-
         cursor.close()
         connection.close()
 
@@ -3550,8 +3508,8 @@ def admin_ingredient_unit_conversions():
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        if not require_admin(cursor, user_id):
-            return jsonify({'message': 'Admin access required'}), 403
+        if not require_platform_owner(cursor, user_id):
+            return jsonify({'message': 'Platform owner access required'}), 403
 
         if request.method == 'GET':
             cursor.execute("""
@@ -3603,8 +3561,8 @@ def delete_admin_ingredient_unit_conversion(conversion_id):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        if not require_admin(cursor, user_id):
-            return jsonify({'message': 'Admin access required'}), 403
+        if not require_platform_owner(cursor, user_id):
+            return jsonify({'message': 'Platform owner access required'}), 403
         cursor.execute('DELETE FROM ingredient_unit_conversions WHERE id = %s', (conversion_id,))
         conn.commit()
         if cursor.rowcount == 0:
@@ -3628,8 +3586,8 @@ def admin_product_unit_conversions():
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        if not require_admin(cursor, user_id):
-            return jsonify({'message': 'Admin access required'}), 403
+        if not require_platform_owner(cursor, user_id):
+            return jsonify({'message': 'Platform owner access required'}), 403
 
         if request.method == 'GET':
             cursor.execute("""
@@ -3676,8 +3634,8 @@ def delete_admin_product_unit_conversion(conversion_id):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        if not require_admin(cursor, user_id):
-            return jsonify({'message': 'Admin access required'}), 403
+        if not require_platform_owner(cursor, user_id):
+            return jsonify({'message': 'Platform owner access required'}), 403
         cursor.execute('DELETE FROM product_unit_conversions WHERE id = %s', (conversion_id,))
         conn.commit()
         if cursor.rowcount == 0:
@@ -3723,8 +3681,8 @@ def admin_register_recipe_ingredients():
     }
 
     try:
-        if not require_admin(cursor, user_id):
-            return jsonify({'message': 'Admin access required'}), 403
+        if not require_platform_owner(cursor, user_id):
+            return jsonify({'message': 'Platform owner access required'}), 403
 
         cursor.execute("SELECT DISTINCT ingredient_name FROM meal_ingredients ORDER BY ingredient_name")
         recipe_names = [str(r.get('ingredient_name') or '').strip() for r in (cursor.fetchall() or [])]
@@ -3820,8 +3778,8 @@ def admin_unit_conversion_catalog():
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
-        if not require_admin(cursor, user_id):
-            return jsonify({'message': 'Admin access required'}), 403
+        if not require_platform_owner(cursor, user_id):
+            return jsonify({'message': 'Platform owner access required'}), 403
 
         cursor.execute("""
             SELECT ingredient_name, unit
@@ -6663,246 +6621,161 @@ def update_user_preferences():
 
 @app.route('/analytics', methods=['GET'])
 def get_analytics():
-
     user_id = session.get('user_id')
 
     if not user_id:
-        return jsonify({
-            "message": "Authentication required"
-        }), 401
+        return jsonify({"message": "Authentication required"}), 401
 
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
 
     try:
         today = date.today()
+        family_id = get_active_family_id(cursor, user_id)
 
-        # 1. Monthly spending and purchase count
-        # Only purchases belonging to the logged-in user are included.
-        cursor.execute("""
-            SELECT
-                COALESCE(SUM(total_price), 0)
-                    AS monthly_spending,
-                COUNT(*) AS products_purchased
+        # Family members share one household dashboard. Solo users continue
+        # to see only their own records.
+        if family_id is not None:
+            scope_column = "family_id"
+            scope_id = family_id
+        else:
+            scope_column = "user_id"
+            scope_id = user_id
+
+        # 1. Monthly spending and purchase count.
+        cursor.execute(f"""
+            SELECT COALESCE(SUM(total_price), 0) AS monthly_spending,
+                   COUNT(*) AS products_purchased
             FROM purchases
-            WHERE user_id = %s
-              AND purchase_date >= DATE_FORMAT(
-                    CURDATE(), '%Y-%m-01'
-              )
+            WHERE {scope_column} = %s
+              AND purchase_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
               AND purchase_date < DATE_ADD(
-                    DATE_FORMAT(CURDATE(), '%Y-%m-01'),
-                    INTERVAL 1 MONTH
+                    DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH
               )
-        """, (user_id,))
+        """, (scope_id,))
+        summary = cursor.fetchone() or {}
 
-        summary = cursor.fetchone()
-
-        # 2. Total consumption records
-        # Only consumption belonging to the logged-in user is included.
-        cursor.execute("""
-            SELECT
-                COUNT(*) AS products_consumed,
-                COALESCE(SUM(quantity_used), 0)
-                    AS total_quantity_used,
-                MIN(consumption_date) AS first_usage_date
+        # 2. Total consumption records and average daily usage.
+        cursor.execute(f"""
+            SELECT COUNT(*) AS products_consumed,
+                   COALESCE(SUM(quantity_used), 0) AS total_quantity_used,
+                   MIN(consumption_date) AS first_usage_date
             FROM consumption
-            WHERE user_id = %s
-        """, (user_id,))
+            WHERE {scope_column} = %s
+        """, (scope_id,))
+        consumption_data = cursor.fetchone() or {}
 
-        consumption_data = cursor.fetchone()
-
-        total_consumed = int(
-            consumption_data['products_consumed'] or 0
-        )
-
-        total_quantity = float(
-            consumption_data['total_quantity_used'] or 0
-        )
-
-        first_usage = consumption_data['first_usage_date']
-
+        total_consumed = int(consumption_data.get('products_consumed') or 0)
+        total_quantity = float(consumption_data.get('total_quantity_used') or 0)
+        first_usage = consumption_data.get('first_usage_date')
         average_daily_usage = 0
-
         if first_usage:
-            days_recorded = (
-                today - first_usage
-            ).days + 1
-
+            days_recorded = (today - first_usage).days + 1
             if days_recorded > 0:
-                average_daily_usage = (
-                    total_quantity / days_recorded
-                )
+                average_daily_usage = total_quantity / days_recorded
 
-        # 3. Monthly spending for the last 5 months
-        # Only the logged-in user's purchases are included.
-        cursor.execute("""
-            SELECT
-                DATE_FORMAT(
-                    purchase_date, '%Y-%m'
-                ) AS month_key,
-
-                DATE_FORMAT(
-                    purchase_date, '%b'
-                ) AS month,
-
-                COALESCE(SUM(total_price), 0)
-                    AS spending
-
+        # 3. Monthly spending for the last 5 months.
+        cursor.execute(f"""
+            SELECT DATE_FORMAT(purchase_date, '%Y-%m') AS month_key,
+                   DATE_FORMAT(purchase_date, '%b') AS month,
+                   COALESCE(SUM(total_price), 0) AS spending
             FROM purchases
-
-            WHERE user_id = %s
+            WHERE {scope_column} = %s
               AND purchase_date >= DATE_SUB(
-                    DATE_FORMAT(CURDATE(), '%Y-%m-01'),
-                    INTERVAL 4 MONTH
+                    DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 4 MONTH
               )
               AND purchase_date < DATE_ADD(
-                    DATE_FORMAT(CURDATE(), '%Y-%m-01'),
-                    INTERVAL 1 MONTH
+                    DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH
               )
-
-            GROUP BY
-                DATE_FORMAT(purchase_date, '%Y-%m'),
-                DATE_FORMAT(purchase_date, '%b')
-
+            GROUP BY DATE_FORMAT(purchase_date, '%Y-%m'),
+                     DATE_FORMAT(purchase_date, '%b')
             ORDER BY month_key
-        """, (user_id,))
+        """, (scope_id,))
+        monthly_rows = cursor.fetchall() or []
 
-        monthly_rows = cursor.fetchall()
-
-        # Fill missing months with zero spending
         monthly_spending = []
-
         for offset in range(4, -1, -1):
-
             cursor.execute("""
-                SELECT
-                    DATE_FORMAT(
-                        DATE_SUB(
-                            DATE_FORMAT(CURDATE(), '%Y-%m-01'),
-                            INTERVAL %s MONTH
-                        ),
-                        '%Y-%m'
-                    ) AS month_key,
-
-                    DATE_FORMAT(
-                        DATE_SUB(
-                            DATE_FORMAT(CURDATE(), '%Y-%m-01'),
-                            INTERVAL %s MONTH
-                        ),
-                        '%b'
-                    ) AS month
+                SELECT DATE_FORMAT(DATE_SUB(
+                           DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL %s MONTH
+                       ), '%Y-%m') AS month_key,
+                       DATE_FORMAT(DATE_SUB(
+                           DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL %s MONTH
+                       ), '%b') AS month
             """, (offset, offset))
-
             month_info = cursor.fetchone()
-
             matching = next(
-                (
-                    row for row in monthly_rows
-                    if str(row['month_key'])
-                    == str(month_info['month_key'])
-                ),
+                (row for row in monthly_rows
+                 if str(row['month_key']) == str(month_info['month_key'])),
                 None
             )
-
             monthly_spending.append({
                 "month": month_info['month'],
-                "spending": round(
-                    float(matching['spending'] or 0)
-                    if matching else 0,
-                    2
-                )
+                "spending": round(float(matching['spending'] or 0) if matching else 0, 2)
             })
 
-        # 4. Most frequently purchased products
-        # Join to products and scope BOTH tables to the logged-in user.
-        cursor.execute("""
-            SELECT
-                p.product_name,
-                COUNT(*) AS purchase_count,
-                COALESCE(SUM(pr.quantity), 0)
-                    AS total_quantity
-
-            FROM purchases pr
-
-            JOIN products p
-                ON pr.product_id = p.id
-               AND p.user_id = %s
-
-            WHERE pr.user_id = %s
-
-            GROUP BY
-                p.id,
-                p.product_name
-
-            ORDER BY purchase_count DESC,
-                     total_quantity DESC
-
-            LIMIT 5
-        """, (user_id, user_id))
-
-        most_purchased = cursor.fetchall()
-
+        # 4. Most frequently purchased products within this household.
+        if family_id is not None:
+            cursor.execute("""
+                SELECT p.product_name,
+                       COUNT(*) AS purchase_count,
+                       COALESCE(SUM(pr.quantity), 0) AS total_quantity
+                FROM purchases pr
+                JOIN products p ON pr.product_id = p.id
+                               AND p.family_id = %s
+                WHERE pr.family_id = %s
+                GROUP BY p.id, p.product_name
+                ORDER BY purchase_count DESC, total_quantity DESC
+                LIMIT 5
+            """, (family_id, family_id))
+        else:
+            cursor.execute("""
+                SELECT p.product_name,
+                       COUNT(*) AS purchase_count,
+                       COALESCE(SUM(pr.quantity), 0) AS total_quantity
+                FROM purchases pr
+                JOIN products p ON pr.product_id = p.id AND p.user_id = %s
+                WHERE pr.user_id = %s
+                GROUP BY p.id, p.product_name
+                ORDER BY purchase_count DESC, total_quantity DESC
+                LIMIT 5
+            """, (user_id, user_id))
+        most_purchased = cursor.fetchall() or []
         for item in most_purchased:
-            item['purchase_count'] = int(
-                item['purchase_count'] or 0
-            )
+            item['purchase_count'] = int(item['purchase_count'] or 0)
+            item['total_quantity'] = float(item['total_quantity'] or 0)
 
-            item['total_quantity'] = float(
-                item['total_quantity'] or 0
-            )
-
-        # 5. Previous month spending for insight
-        # Only the logged-in user's purchases are included.
-        cursor.execute("""
-            SELECT
-                COALESCE(SUM(total_price), 0)
-                    AS previous_spending
-
+        # 5. Previous month spending for household insight.
+        cursor.execute(f"""
+            SELECT COALESCE(SUM(total_price), 0) AS previous_spending
             FROM purchases
-
-            WHERE user_id = %s
+            WHERE {scope_column} = %s
               AND purchase_date >= DATE_SUB(
-                    DATE_FORMAT(CURDATE(), '%Y-%m-01'),
-                    INTERVAL 1 MONTH
+                    DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH
               )
-              AND purchase_date < DATE_FORMAT(
-                    CURDATE(), '%Y-%m-01'
-              )
-        """, (user_id,))
-
-        previous_data = cursor.fetchone()
-
-        current_spending = float(
-            summary['monthly_spending'] or 0
-        )
-
-        previous_spending = float(
-            previous_data['previous_spending'] or 0
-        )
-
+              AND purchase_date < DATE_FORMAT(CURDATE(), '%Y-%m-01')
+        """, (scope_id,))
+        previous_data = cursor.fetchone() or {}
+        current_spending = float(summary.get('monthly_spending') or 0)
+        previous_spending = float(previous_data.get('previous_spending') or 0)
         spending_change = None
-
         if previous_spending > 0:
             spending_change = round(
-                (
-                    (current_spending - previous_spending)
-                    / previous_spending
-                ) * 100,
-                1
+                ((current_spending - previous_spending) / previous_spending) * 100, 1
             )
 
-        # 6. Cooking patterns for the authenticated family.
-        cursor.execute("""
+        # 6. Cooking patterns shared by active members of the household.
+        cursor.execute(f"""
             SELECT recipe_name_snapshot AS recipe_name, recipe_type,
                    COUNT(*) AS cook_count,
                    COALESCE(SUM(servings), 0) AS total_servings,
                    MAX(cooked_at) AS last_cooked_at
             FROM meal_cooking_history
-            WHERE user_id = %s
+            WHERE {scope_column} = %s
             GROUP BY recipe_name_snapshot, recipe_type
             ORDER BY cook_count DESC, total_servings DESC
             LIMIT 5
-        """, (user_id,))
+        """, (scope_id,))
         most_cooked_recipes = cursor.fetchall() or []
         for item in most_cooked_recipes:
             item["cook_count"] = int(item["cook_count"] or 0)
@@ -6912,17 +6785,30 @@ def get_analytics():
                     sep=" ", timespec="seconds"
                 )
 
-        cursor.execute("""
-            SELECT p.product_name, p.unit,
-                   COUNT(*) AS usage_count,
-                   COALESCE(SUM(c.quantity_used), 0) AS total_quantity_used
-            FROM consumption c
-            JOIN products p ON p.id = c.product_id AND p.user_id = %s
-            WHERE c.user_id = %s
-            GROUP BY p.id, p.product_name, p.unit
-            ORDER BY total_quantity_used DESC, usage_count DESC
-            LIMIT 5
-        """, (user_id, user_id))
+        if family_id is not None:
+            cursor.execute("""
+                SELECT p.product_name, p.unit,
+                       COUNT(*) AS usage_count,
+                       COALESCE(SUM(c.quantity_used), 0) AS total_quantity_used
+                FROM consumption c
+                JOIN products p ON p.id = c.product_id AND p.family_id = %s
+                WHERE c.family_id = %s
+                GROUP BY p.id, p.product_name, p.unit
+                ORDER BY total_quantity_used DESC, usage_count DESC
+                LIMIT 5
+            """, (family_id, family_id))
+        else:
+            cursor.execute("""
+                SELECT p.product_name, p.unit,
+                       COUNT(*) AS usage_count,
+                       COALESCE(SUM(c.quantity_used), 0) AS total_quantity_used
+                FROM consumption c
+                JOIN products p ON p.id = c.product_id AND p.user_id = %s
+                WHERE c.user_id = %s
+                GROUP BY p.id, p.product_name, p.unit
+                ORDER BY total_quantity_used DESC, usage_count DESC
+                LIMIT 5
+            """, (user_id, user_id))
         most_consumed_ingredients = cursor.fetchall() or []
         for item in most_consumed_ingredients:
             item["usage_count"] = int(item["usage_count"] or 0)
@@ -6930,29 +6816,34 @@ def get_analytics():
                 float(item["total_quantity_used"] or 0), 2
             )
 
-        cursor.execute("""
+        cursor.execute(f"""
             SELECT DATE_FORMAT(cooked_at, '%Y-%m') AS month_key,
                    DATE_FORMAT(cooked_at, '%b %Y') AS month,
                    COUNT(*) AS cooking_count,
                    COALESCE(SUM(servings), 0) AS servings
             FROM meal_cooking_history
-            WHERE user_id = %s
-              AND cooked_at >= DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 5 MONTH)
-              AND cooked_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH)
+            WHERE {scope_column} = %s
+              AND cooked_at >= DATE_SUB(
+                    DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 5 MONTH
+              )
+              AND cooked_at < DATE_ADD(
+                    DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH
+              )
             GROUP BY DATE_FORMAT(cooked_at, '%Y-%m'),
                      DATE_FORMAT(cooked_at, '%b %Y')
             ORDER BY month_key
-        """, (user_id,))
+        """, (scope_id,))
         cooking_rows = cursor.fetchall() or []
         cooking_map = {str(row["month_key"]): row for row in cooking_rows}
         monthly_cooking_frequency = []
         for offset in range(5, -1, -1):
             cursor.execute("""
-                SELECT
-                    DATE_FORMAT(DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'),
-                        INTERVAL %s MONTH), '%Y-%m') AS month_key,
-                    DATE_FORMAT(DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'),
-                        INTERVAL %s MONTH), '%b %Y') AS month
+                SELECT DATE_FORMAT(DATE_SUB(
+                           DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL %s MONTH
+                       ), '%Y-%m') AS month_key,
+                       DATE_FORMAT(DATE_SUB(
+                           DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL %s MONTH
+                       ), '%b %Y') AS month
             """, (offset, offset))
             month_info = cursor.fetchone()
             match = cooking_map.get(str(month_info["month_key"]))
@@ -6962,36 +6853,23 @@ def get_analytics():
                 "servings": int(match["servings"] or 0) if match else 0
             })
 
-        cursor.execute("""
+        cursor.execute(f"""
             SELECT COUNT(*) AS total_cooking_events,
                    COALESCE(SUM(servings), 0) AS total_servings,
                    COUNT(DISTINCT recipe_name_snapshot) AS unique_recipes
             FROM meal_cooking_history
-            WHERE user_id = %s
-        """, (user_id,))
+            WHERE {scope_column} = %s
+        """, (scope_id,))
         cooking_summary = cursor.fetchone() or {}
 
         return jsonify({
-            "monthly_spending": round(
-                current_spending, 2
-            ),
-
-            "products_purchased": int(
-                summary['products_purchased'] or 0
-            ),
-
+            "monthly_spending": round(current_spending, 2),
+            "products_purchased": int(summary.get('products_purchased') or 0),
             "products_consumed": total_consumed,
-
-            "average_daily_usage": round(
-                average_daily_usage, 2
-            ),
-
+            "average_daily_usage": round(average_daily_usage, 2),
             "monthly_spending_chart": monthly_spending,
-
             "most_purchased": most_purchased,
-
             "spending_change": spending_change,
-
             "cooking_summary": {
                 "total_cooking_events": int(cooking_summary.get("total_cooking_events") or 0),
                 "total_servings": int(cooking_summary.get("total_servings") or 0),
@@ -7000,17 +6878,12 @@ def get_analytics():
             "most_cooked_recipes": most_cooked_recipes,
             "most_consumed_ingredients": most_consumed_ingredients,
             "monthly_cooking_frequency": monthly_cooking_frequency,
-
             "message": "Analytics loaded successfully"
         }), 200
 
     except Exception as error:
-
         print("Analytics error:", error)
-
-        return jsonify({
-            "message": "Failed to load analytics data"
-        }), 500
+        return jsonify({"message": "Failed to load analytics data"}), 500
 
     finally:
         cursor.close()
@@ -7158,7 +7031,7 @@ def admin_get_ingredient_master():
     if not user_id: return jsonify({'message': 'Unauthorized'}), 401
     conn = get_connection(); cursor = conn.cursor(dictionary=True)
     try:
-        if not require_admin(cursor, user_id): return jsonify({'message': 'Forbidden: Admin access required'}), 403
+        if not require_platform_owner(cursor, user_id): return jsonify({'message': 'Forbidden: Platform owner access required'}), 403
         return jsonify(_admin_ingredient_response(cursor)), 200
     except Exception as e:
         print('Admin ingredient list error:', e)
@@ -7224,10 +7097,10 @@ def admin_add_ingredient_master():
         # Start the transaction BEFORE executing SQL queries.
         conn.start_transaction()
 
-        if not require_admin(cursor, user_id):
+        if not require_platform_owner(cursor, user_id):
             conn.rollback()
             return jsonify({
-                'message': 'Forbidden: Admin access required'
+                'message': 'Forbidden: Platform owner access required'
             }), 403
 
         if _ingredient_name_conflict(cursor, [canonical] + aliases):
@@ -7323,10 +7196,10 @@ def admin_update_ingredient_master(ingredient_id):
         # Start transaction before executing SQL queries.
         conn.start_transaction()
 
-        if not require_admin(cursor, user_id):
+        if not require_platform_owner(cursor, user_id):
             conn.rollback()
             return jsonify({
-                'message': 'Forbidden: Admin access required'
+                'message': 'Forbidden: Platform owner access required'
             }), 403
 
         cursor.execute(
@@ -7399,7 +7272,7 @@ def admin_delete_ingredient_master(ingredient_id):
     if not user_id: return jsonify({'message': 'Unauthorized'}), 401
     conn = get_connection(); cursor = conn.cursor(dictionary=True)
     try:
-        if not require_admin(cursor, user_id): return jsonify({'message': 'Forbidden: Admin access required'}), 403
+        if not require_platform_owner(cursor, user_id): return jsonify({'message': 'Forbidden: Platform owner access required'}), 403
         cursor.execute('DELETE FROM ingredient_master WHERE id = %s', (ingredient_id,))
         if cursor.rowcount == 0: return jsonify({'error': 'Ingredient not found'}), 404
         conn.commit()
@@ -7463,17 +7336,9 @@ def add_product_gallery_image():
     cursor = connection.cursor(dictionary=True)
 
     try:
-        cursor.execute("""
-            SELECT role
-            FROM users
-            WHERE id = %s
-        """, (user_id,))
-
-        user = cursor.fetchone()
-
-        if not user or str(user.get('role', '')).lower() != 'admin':
+        if not require_platform_owner(cursor, user_id):
             return jsonify({
-                "message": "Forbidden: Admin access required"
+                "message": "Forbidden: Platform owner access required"
             }), 403
 
         data = request.get_json(silent=True) or {}
@@ -7564,8 +7429,6 @@ def save_user_product_image(product_id):
     try:
         family_id = get_active_family_id(cursor, user_id)
         if family_id is not None:
-            if str(get_active_family_role(cursor, user_id) or '').lower() != 'admin':
-                return jsonify({"message": "Only the family admin can change shared product images"}), 403
             cursor.execute("SELECT id FROM products WHERE id=%s AND family_id=%s LIMIT 1", (product_id, family_id))
         else:
             cursor.execute("SELECT id FROM products WHERE id=%s AND user_id=%s LIMIT 1", (product_id, user_id))
@@ -7606,8 +7469,6 @@ def remove_user_product_image(product_id):
     try:
         family_id = get_active_family_id(cursor, user_id)
         if family_id is not None:
-            if str(get_active_family_role(cursor, user_id) or '').lower() != 'admin':
-                return jsonify({"message": "Only the family admin can change shared product images"}), 403
             cursor.execute("SELECT id FROM products WHERE id=%s AND family_id=%s LIMIT 1", (product_id, family_id))
             if not cursor.fetchone():
                 return jsonify({"message": "Product not found"}), 404
@@ -7637,12 +7498,8 @@ def delete_product_gallery_image(image_id):
     cursor = connection.cursor(dictionary=True)
     try:
         # Enforce admin permissions on the server.
-        cursor.execute("""
-            SELECT role FROM users WHERE id = %s LIMIT 1
-        """, (user_id,))
-        user = cursor.fetchone()
-        if not user or str(user.get('role', '')).lower() != 'admin':
-            return jsonify({"message": "Forbidden: Admin access required"}), 403
+        if not require_platform_owner(cursor, user_id):
+            return jsonify({"message": "Forbidden: Platform owner access required"}), 403
 
         cursor.execute("""
             SELECT id, product_name, image_url
@@ -7735,14 +7592,9 @@ def add_meal_gallery_image():
     cursor = connection.cursor(dictionary=True)
 
     try:
-        cursor.execute("""
-            SELECT role FROM users WHERE id = %s LIMIT 1
-        """, (user_id,))
-        user = cursor.fetchone()
-
-        if not user or str(user.get('role', '')).lower() != 'admin':
+        if not require_platform_owner(cursor, user_id):
             return jsonify({
-                "message": "Forbidden: Admin access required"
+                "message": "Forbidden: Platform owner access required"
             }), 403
 
         data = request.get_json(silent=True) or {}
@@ -7906,14 +7758,9 @@ def delete_meal_gallery_image(image_id):
     cursor = connection.cursor(dictionary=True)
 
     try:
-        cursor.execute("""
-            SELECT role FROM users WHERE id = %s LIMIT 1
-        """, (user_id,))
-        user = cursor.fetchone()
-
-        if not user or str(user.get('role', '')).lower() != 'admin':
+        if not require_platform_owner(cursor, user_id):
             return jsonify({
-                "message": "Forbidden: Admin access required"
+                "message": "Forbidden: Platform owner access required"
             }), 403
 
         cursor.execute("""

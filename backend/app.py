@@ -143,16 +143,15 @@ def auto_link_unmatched_recipe_ingredients(cursor, user_id):
     return linked_count
 
 def require_platform_owner(cursor, user_id):
-    """Check platform-wide owner permissions, not family membership role.
+    """Only the explicit platform Owner role has platform-wide permissions.
 
-    For backward compatibility, the existing users.role='admin' value remains
-    the platform-owner marker. Family Admin permissions are stored separately
-    in family_members.role and never grant global settings access.
+    Family Admin permissions are stored separately in family_members.role
+    and never grant global settings or global meal approval access.
     """
     cursor.execute("SELECT role FROM users WHERE id = %s LIMIT 1", (user_id,))
     user = cursor.fetchone()
     role = str((user or {}).get('role', '')).strip().lower()
-    return role == 'admin'
+    return role == 'owner'
 
 
 def require_admin(cursor, user_id):
@@ -245,6 +244,12 @@ print("Firebase Admin SDK initialized successfully.")
 # -----------------------------------
 # FAMILY ACCESS HELPER (PRODUCT MANAGEMENT ONLY)
 # -----------------------------------
+
+def can_manage_family_meals(cursor, user_id):
+    if require_platform_owner(cursor, user_id):
+        return True
+    return str(get_active_family_role(cursor, user_id) or '').lower() == 'admin'
+
 
 def get_active_family_id(cursor, user_id):
     """Return the active family ID for this user, or None for a solo user."""
@@ -2229,12 +2234,13 @@ def get_ai_predictions():
                     ) AS accuracy_percentage,
                     MAX(DATE_ADD(DATE(created_at), INTERVAL actual_days_remaining DAY)) AS latest_actual_purchase_date
                 FROM ai_predictions
-                WHERE user_id = %s
+                WHERE ((%s IS NOT NULL AND family_id = %s)
+                       OR (%s IS NULL AND user_id = %s))
                   AND actual_days_remaining IS NOT NULL
                   AND absolute_error IS NOT NULL
                   AND evaluated_at IS NOT NULL
                 GROUP BY product_id
-            """, (user_id,))
+            """, (family_id, family_id, family_id, user_id))
             accuracy_rows = cursor.fetchall() or []
             accuracy_by_product = {}
             for accuracy_row in accuracy_rows:
@@ -2355,11 +2361,14 @@ def evaluate_prediction(prediction_id):
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
     try:
+        family_id = get_active_family_id(cursor, user_id)
         cursor.execute("""
             SELECT id
             FROM ai_predictions
-            WHERE id = %s AND user_id = %s
-        """, (prediction_id, user_id))
+            WHERE id = %s
+              AND ((%s IS NOT NULL AND family_id = %s)
+                   OR (%s IS NULL AND user_id = %s))
+        """, (prediction_id, family_id, family_id, family_id, user_id))
         prediction = cursor.fetchone()
         if not prediction:
             return jsonify({"error": "Prediction not found"}), 404
@@ -2391,14 +2400,17 @@ def get_ai_prediction_accuracy():
         if not user_id:
             return jsonify({"error": "Unauthorized"}), 401
 
+        family_id = get_active_family_id(cursor, user_id)
         cursor.execute("""
             SELECT COUNT(*) AS total_evaluated,
                    AVG(absolute_error) AS average_error
             FROM ai_predictions
-            WHERE user_id = %s
+            WHERE ((%s IS NOT NULL AND family_id = %s)
+                   OR (%s IS NULL AND user_id = %s))
               AND actual_days_remaining IS NOT NULL
               AND absolute_error IS NOT NULL
-        """, (user_id,))
+              AND evaluated_at IS NOT NULL
+        """, (family_id, family_id, family_id, user_id))
         result = cursor.fetchone() or {}
         total = int(result.get("total_evaluated") or 0)
         avg_error = result.get("average_error")
@@ -2429,13 +2441,23 @@ def get_ai_prediction_history(product_id):
     cursor = connection.cursor(dictionary=True)
 
     try:
-        # Verify that this product belongs to the logged-in user.
-        cursor.execute("""
-            SELECT id, product_name, unit
-            FROM products
-            WHERE id = %s AND user_id = %s
-            LIMIT 1
-        """, (product_id, user_id))
+        # In a shared household, every active family member can view the
+        # prediction history for products belonging to that family.
+        family_id = get_active_family_id(cursor, user_id)
+        if family_id is not None:
+            cursor.execute("""
+                SELECT id, product_name, unit
+                FROM products
+                WHERE id = %s AND family_id = %s
+                LIMIT 1
+            """, (product_id, family_id))
+        else:
+            cursor.execute("""
+                SELECT id, product_name, unit
+                FROM products
+                WHERE id = %s AND user_id = %s
+                LIMIT 1
+            """, (product_id, user_id))
 
         product = cursor.fetchone()
 
@@ -2454,12 +2476,13 @@ def get_ai_prediction_history(product_id):
                 evaluated_at
             FROM ai_predictions
             WHERE product_id = %s
-              AND user_id = %s
+              AND ((%s IS NOT NULL AND family_id = %s)
+                   OR (%s IS NULL AND user_id = %s))
               AND actual_days_remaining IS NOT NULL
               AND absolute_error IS NOT NULL
               AND evaluated_at IS NOT NULL
             ORDER BY created_at ASC, id ASC
-        """, (product_id, user_id))
+        """, (product_id, family_id, family_id, family_id, user_id))
 
         history = cursor.fetchall()
 
@@ -2566,15 +2589,20 @@ def add_prediction_to_shopping_list():
         else:
             required_quantity = current_stock if current_stock > 0 else 1
 
-        # Find existing Pending rows ONLY for this user
+        # Check pending entries across the active family. This lets us tell
+        # the user which family role already added the product.
         cursor.execute("""
-            SELECT id
-            FROM shopping_list
-            WHERE product_id = %s
-              AND ((%s IS NOT NULL AND family_id = %s)
-                   OR (%s IS NULL AND user_id = %s))
-              AND status = 'Pending'
-            ORDER BY id ASC
+            SELECT sl.id, sl.user_id, fm.role AS family_role
+            FROM shopping_list sl
+            LEFT JOIN family_members fm
+              ON fm.user_id = sl.user_id
+             AND fm.family_id = sl.family_id
+             AND fm.status = 'active'
+            WHERE sl.product_id = %s
+              AND ((%s IS NOT NULL AND sl.family_id = %s)
+                   OR (%s IS NULL AND sl.user_id = %s))
+              AND sl.status = 'Pending'
+            ORDER BY sl.id ASC
             FOR UPDATE
         """, (product_id, family_id, family_id, family_id, user_id))
 
@@ -2582,7 +2610,25 @@ def add_prediction_to_shopping_list():
 
         if pending_items:
 
-            keep_id = pending_items[0]['id']
+            existing_item = pending_items[0]
+
+            # Do not silently replace another family member's pending entry.
+            if int(existing_item['user_id']) != int(user_id):
+                role = str(existing_item.get('family_role') or 'member').strip().lower()
+                role_labels = {
+                    'admin': 'Family Admin',
+                    'member': 'Family Member'
+                }
+                added_by = role_labels.get(role, 'another family member')
+                connection.rollback()
+                return {
+                    "message": f"{product['product_name']} is already added to the Shopping List by {added_by}.",
+                    "product_id": int(product_id),
+                    "product_name": product['product_name'],
+                    "added_by_role": role
+                }, 409
+
+            keep_id = existing_item['id']
 
             # Update existing pending item
             cursor.execute("""
@@ -3214,6 +3260,8 @@ def add_meal():
     try:
 
         conn.start_transaction()
+        if not can_manage_family_meals(cursor, user_id):
+            return jsonify({"error": "Only Owner or Family Admin can manage meals."}), 403
         family_id = get_active_family_id(cursor, user_id)
 
         # -----------------------------------
@@ -3324,7 +3372,18 @@ def add_meal():
                 VALUES (%s, %s, %s)
             """, (meal_id, step_index, step_text))
 
-        record_audit_event(cursor, user_id, 'CREATE', 'Meals', 'Meal', meal_id, meal_name, f'Created meal {meal_name}.', get_active_family_id(cursor, user_id), {'servings': servings})
+        record_audit_event(
+            cursor,
+            user_id,
+            'CREATE',
+            'Meals',
+            'Meal',
+            meal_id,
+            meal_name,
+            f'Created meal {meal_name}.',
+            family_id,
+            {'servings': original_servings}
+        )
 
         conn.commit()
 
@@ -3376,6 +3435,8 @@ def update_meal_type(meal_id):
     conn = get_connection()
     cursor = conn.cursor(dictionary=True)
     try:
+        if not can_manage_family_meals(cursor, user_id):
+            return jsonify({"error": "Only Owner or Family Admin can manage meals."}), 403
         family_id = get_active_family_id(cursor, user_id)
         if family_id is not None:
             cursor.execute("UPDATE meals SET meal_type = %s WHERE id = %s AND family_id = %s", (meal_type, meal_id, family_id))
@@ -3416,6 +3477,8 @@ def delete_meal(meal_id):
         conn.start_transaction()
 
         # Scope the meal to the active family, or to the individual account.
+        if not can_manage_family_meals(cursor, user_id):
+            return jsonify({"error": "Only Owner or Family Admin can manage meals."}), 403
         family_id = get_active_family_id(cursor, user_id)
         if family_id is not None:
             cursor.execute("SELECT id, meal_name FROM meals WHERE id = %s AND family_id = %s FOR UPDATE", (meal_id, family_id))
@@ -4088,7 +4151,8 @@ def test_meal_cooking_history():
         conn.close()
 
 @app.route('/meals/<int:meal_id>/cook', methods=['POST'])
-def cook_meal(meal_id):
+@app.route('/global-recipes/<int:recipe_id>/cook', methods=['POST'])
+def cook_meal(meal_id=None, recipe_id=None):
 
     user_id = session.get('user_id')
 
@@ -4115,53 +4179,63 @@ def cook_meal(meal_id):
         conn.start_transaction()
         family_id = get_active_family_id(cursor, user_id)
 
-        # Resolve the meal within the authenticated family or personal account.
-        if family_id is not None:
-            cursor.execute("SELECT id, meal_name, servings FROM meals WHERE id = %s AND family_id = %s FOR UPDATE", (meal_id, family_id))
+        if recipe_id is not None:
+            cursor.execute("SELECT id, recipe_name AS meal_name, servings FROM global_recipes WHERE id=%s AND status='approved' FOR UPDATE", (recipe_id,))
+            meal = cursor.fetchone()
+            if not meal:
+                return jsonify({"error": "Approved recipe not found"}), 404
+            cursor.execute("""SELECT id, ingredient_name, required_quantity, unit,
+                NULL AS actual_product_id FROM global_recipe_ingredients
+                WHERE recipe_id=%s ORDER BY id""", (recipe_id,))
+            rows = cursor.fetchall()
         else:
-            cursor.execute("SELECT id, meal_name, servings FROM meals WHERE id = %s AND user_id = %s FOR UPDATE", (meal_id, user_id))
+            # Resolve the meal within the authenticated family or personal account.
+            if family_id is not None:
+                cursor.execute("SELECT id, meal_name, servings FROM meals WHERE id = %s AND family_id = %s FOR UPDATE", (meal_id, family_id))
+            else:
+                cursor.execute("SELECT id, meal_name, servings FROM meals WHERE id = %s AND user_id = %s FOR UPDATE", (meal_id, user_id))
 
-        meal = cursor.fetchone()
+            meal = cursor.fetchone()
 
-        if not meal:
+            if not meal:
 
-            conn.rollback()
+                conn.rollback()
 
-            return jsonify({
-                "error": "Meal not found"
-            }), 404
+                return jsonify({
+                    "error": "Meal not found"
+                }), 404
 
-        # -----------------------------------
-        # GET MEAL INGREDIENTS
-        # -----------------------------------
+            # -----------------------------------
+            # GET MEAL INGREDIENTS
+            # -----------------------------------
 
-        cursor.execute("""
-            SELECT
-                mi.id,
-                mi.product_id,
-                mi.ingredient_name,
-                mi.required_quantity,
-                mi.unit,
+            cursor.execute("""
+                SELECT
+                    mi.id,
+                    mi.product_id,
+                    mi.ingredient_name,
+                    mi.required_quantity,
+                    mi.unit,
 
-                p.id AS actual_product_id,
-                p.product_name,
-                p.quantity AS stock_quantity,
-                p.unit AS stock_unit,
-                p.expiry_date AS stock_expiry_date
+                    p.id AS actual_product_id,
+                    p.product_name,
+                    p.quantity AS stock_quantity,
+                    p.unit AS stock_unit,
+                    p.expiry_date AS stock_expiry_date
 
-            FROM meal_ingredients mi
+                FROM meal_ingredients mi
 
-            LEFT JOIN products p
-                ON p.id = mi.product_id
-                AND ((%s IS NOT NULL AND p.family_id = %s)
-                     OR (%s IS NULL AND p.user_id = %s))
+                LEFT JOIN products p
+                    ON p.id = mi.product_id
+                    AND ((%s IS NOT NULL AND p.family_id = %s)
+                         OR (%s IS NULL AND p.user_id = %s))
 
-            WHERE mi.meal_id = %s
+                WHERE mi.meal_id = %s
 
-            ORDER BY mi.id
-        """, (family_id, family_id, family_id, user_id, meal_id))
+                ORDER BY mi.id
+            """, (family_id, family_id, family_id, user_id, meal_id))
 
-        rows = cursor.fetchall()
+            rows = cursor.fetchall()
 
         if not rows:
 
@@ -4435,9 +4509,9 @@ def cook_meal(meal_id):
                         unit,
                         expiry_date
                     FROM products
-                    WHERE user_id = %s
+                    WHERE ((%s IS NOT NULL AND family_id = %s) OR (%s IS NULL AND family_id IS NULL AND user_id = %s))
                     ORDER BY id
-                """, (user_id,))
+                """, (family_id, family_id, family_id, user_id))
 
                 all_user_products = cursor.fetchall()
                 # Resolve only against products owned by the logged-in user.
@@ -4601,11 +4675,11 @@ def cook_meal(meal_id):
                     expiry_date
                 FROM products
                 WHERE id = %s
-                  AND user_id = %s
+                  AND ((%s IS NOT NULL AND family_id = %s) OR (%s IS NULL AND family_id IS NULL AND user_id = %s))
                 FOR UPDATE
             """, (
                 pid,
-                user_id
+                family_id, family_id, family_id, user_id
             ))
 
             product = cursor.fetchone()
@@ -4715,11 +4789,11 @@ def cook_meal(meal_id):
                 UPDATE products
                 SET quantity = quantity - %s
                 WHERE id = %s
-                  AND user_id = %s
+                  AND ((%s IS NOT NULL AND family_id = %s) OR (%s IS NULL AND family_id IS NULL AND user_id = %s))
             """, (
                 qty,
                 pid,
-                user_id
+                family_id, family_id, family_id, user_id
             ))
 
             remaining_stock = float(product['quantity'] or 0) - qty
@@ -4753,7 +4827,10 @@ def cook_meal(meal_id):
 
         imported_recipe = cursor.fetchone()
 
-        if imported_recipe:
+        if recipe_id is not None:
+            recipe_type = 'global'
+            global_recipe_id = recipe_id
+        elif imported_recipe:
             recipe_type = 'global'
             global_recipe_id = imported_recipe['global_recipe_id']
         else:
@@ -7682,9 +7759,11 @@ def save_user_meal_image(meal_id):
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
     try:
+        if not can_manage_family_meals(cursor, user_id):
+            return jsonify({"error": "Only Owner or Family Admin can manage meals."}), 403
         family_id = get_active_family_id(cursor, user_id)
         if family_id is not None:
-            if str(get_active_family_role(cursor, user_id) or '').lower() != 'admin':
+            if not can_manage_family_meals(cursor, user_id):
                 return jsonify({"message": "Only the family admin can change shared meal images"}), 403
             cursor.execute("SELECT id FROM meals WHERE id=%s AND family_id=%s LIMIT 1", (meal_id, family_id))
         else:
@@ -7724,9 +7803,11 @@ def remove_user_meal_image(meal_id):
     connection = get_connection()
     cursor = connection.cursor(dictionary=True)
     try:
+        if not can_manage_family_meals(cursor, user_id):
+            return jsonify({"error": "Only Owner or Family Admin can manage meals."}), 403
         family_id = get_active_family_id(cursor, user_id)
         if family_id is not None:
-            if str(get_active_family_role(cursor, user_id) or '').lower() != 'admin':
+            if not can_manage_family_meals(cursor, user_id):
                 return jsonify({"message": "Only the family admin can change shared meal images"}), 403
             cursor.execute("SELECT id FROM meals WHERE id=%s AND family_id=%s LIMIT 1", (meal_id, family_id))
             if not cursor.fetchone():

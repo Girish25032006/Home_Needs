@@ -44,7 +44,15 @@ def require_login():
 
 
 def require_admin(cursor, user_id):
-    return get_user_role(cursor, user_id) == "admin"
+    """Only the platform Owner may review/approve global community meals."""
+    return get_user_role(cursor, user_id) == "owner"
+
+
+def can_manage_family_meals(cursor, user_id):
+    if get_user_role(cursor, user_id) == "owner":
+        return True
+    cursor.execute("SELECT role FROM family_members WHERE user_id=%s AND status='active' ORDER BY id LIMIT 1", (user_id,))
+    return str((cursor.fetchone() or {}).get("role", "")).lower() == "admin"
 
 
 def get_ingredient_alias_map(cursor):
@@ -425,6 +433,8 @@ def submit_global_recipe():
     cursor = connection.cursor(dictionary=True)
 
     try:
+        if not can_manage_family_meals(cursor, user_id):
+            return jsonify({"error": "Only Owner or Family Admin can manage meals."}), 403
         # Confirm that the selected image belongs to the shared admin-managed gallery.
         # This prevents users from submitting arbitrary image URLs.
         cursor.execute("""
@@ -543,6 +553,8 @@ def share_personal_meal(meal_id):
     family_id = get_active_family_id(cursor, user_id)
 
     try:
+        if not can_manage_family_meals(cursor, user_id):
+            return jsonify({"error": "Only Owner or Family Admin can manage meals."}), 403
         cursor.execute("""
             SELECT
                 m.id,
@@ -554,15 +566,20 @@ def share_personal_meal(meal_id):
                 m.servings,
                 m.difficulty,
                 m.cooking_type,
-                umi.image_url
+                CASE
+                    WHEN %s IS NOT NULL THEN fmi.image_url
+                    ELSE umi.image_url
+                END AS image_url
             FROM meals m
+            LEFT JOIN family_shared_meal_images fmi
+                ON fmi.meal_id = m.id AND fmi.family_id = m.family_id
             LEFT JOIN user_meal_images umi
                 ON umi.meal_id = m.id AND umi.user_id = m.user_id
             WHERE m.id = %s
               AND ((%s IS NOT NULL AND m.family_id = %s)
                    OR (%s IS NULL AND m.user_id = %s))
             LIMIT 1
-        """, (meal_id, family_id, family_id, family_id, user_id))
+        """, (family_id, meal_id, family_id, family_id, family_id, user_id))
         meal = cursor.fetchone()
 
         if not meal:
@@ -704,6 +721,9 @@ def get_my_submissions():
     cursor = connection.cursor(dictionary=True)
 
     try:
+        if not can_manage_family_meals(cursor, user_id):
+            return jsonify({"error": "Only the Owner or family Admin can view recipe submissions."}), 403
+
         cursor.execute("""
             SELECT
                 id,
@@ -938,6 +958,7 @@ def browse_global_recipes():
                 gr.difficulty,
                 gr.cooking_type,
                 gr.image_url,
+                gr.submitted_by,
                 gr.created_at,
                 u.name AS submitted_by_name,
 
@@ -1163,6 +1184,7 @@ def get_saved_global_recipes():
                 gr.difficulty,
                 gr.cooking_type,
                 gr.image_url,
+                gr.submitted_by,
                 gr.created_at
             FROM global_recipe_saves s
             JOIN global_recipes gr
@@ -1331,6 +1353,8 @@ def add_global_recipe_to_my_meals(recipe_id):
     family_id = get_active_family_id(cursor, user_id)
 
     try:
+        if not can_manage_family_meals(cursor, user_id):
+            return jsonify({"error": "Only Owner or Family Admin can manage meals."}), 403
         # Lock the approved global recipe while making the copy.
         cursor.execute("""
             SELECT *
@@ -1546,6 +1570,84 @@ def add_global_recipe_to_my_meals(recipe_id):
             "error": "Unable to add recipe to My Meals."
         }), 500
 
+    finally:
+        cursor.close()
+        connection.close()
+
+
+# =========================================================
+# COMMUNITY RECIPE OWNER ACTIONS: CHANGE IMAGE / DELETE
+# =========================================================
+
+@global_recipes_bp.route("/<int:recipe_id>/image", methods=["PATCH"])
+def update_global_recipe_image(recipe_id):
+    user_id, error_response = require_login()
+    if error_response:
+        return error_response
+
+    data = request.get_json(silent=True) or {}
+    image_url = str(data.get("image_url", "")).strip()
+    if not image_url:
+        return jsonify({"error": "Please select an image from the Meal Image Gallery."}), 400
+
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT id, submitted_by FROM global_recipes WHERE id = %s", (recipe_id,))
+        recipe = cursor.fetchone()
+        if not recipe:
+            return jsonify({"error": "Community recipe not found."}), 404
+
+        if not require_admin(cursor, user_id):
+            return jsonify({"error": "Only the platform Owner can change this image."}), 403
+
+        cursor.execute("SELECT id FROM meal_image_gallery WHERE image_url = %s LIMIT 1", (image_url,))
+        if not cursor.fetchone():
+            return jsonify({"error": "Please select a valid image from the shared Meal Image Gallery."}), 400
+
+        cursor.execute("UPDATE global_recipes SET image_url = %s, updated_at = %s WHERE id = %s",
+                       (image_url, datetime.now(), recipe_id))
+        connection.commit()
+        return jsonify({"message": "Recipe image updated successfully.", "recipe_id": recipe_id, "image_url": image_url}), 200
+    except Exception as error:
+        connection.rollback()
+        print("Update community recipe image error:", error)
+        return jsonify({"error": "Unable to update recipe image."}), 500
+    finally:
+        cursor.close()
+        connection.close()
+
+
+@global_recipes_bp.route("/<int:recipe_id>", methods=["DELETE"])
+def delete_global_recipe(recipe_id):
+    user_id, error_response = require_login()
+    if error_response:
+        return error_response
+
+    connection = get_connection()
+    cursor = connection.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT id, submitted_by FROM global_recipes WHERE id = %s FOR UPDATE", (recipe_id,))
+        recipe = cursor.fetchone()
+        if not recipe:
+            return jsonify({"error": "Community recipe not found."}), 404
+
+        if not require_admin(cursor, user_id):
+            return jsonify({"error": "Only the platform Owner can delete this recipe."}), 403
+
+        # Remove dependent records explicitly so this works even when the database
+        # does not define cascading foreign keys.
+        for table in ("global_recipe_ingredients", "global_recipe_instructions",
+                      "global_recipe_ratings", "global_recipe_saves", "user_global_recipe_imports"):
+            cursor.execute(f"DELETE FROM {table} WHERE recipe_id = %s" if table != "user_global_recipe_imports"
+                           else "DELETE FROM user_global_recipe_imports WHERE global_recipe_id = %s", (recipe_id,))
+        cursor.execute("DELETE FROM global_recipes WHERE id = %s", (recipe_id,))
+        connection.commit()
+        return jsonify({"message": "Community recipe deleted successfully.", "recipe_id": recipe_id}), 200
+    except Exception as error:
+        connection.rollback()
+        print("Delete community recipe error:", error)
+        return jsonify({"error": "Unable to delete community recipe."}), 500
     finally:
         cursor.close()
         connection.close()
